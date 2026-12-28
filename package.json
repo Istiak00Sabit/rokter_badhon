@@ -1,12 +1,29 @@
 {
-  "name": "rokter-badhon-firestore-rules",
+  "name": "rokter-badhon-ghatail",
   "private": true,
+  "type": "module",
   "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "lint": "tsc --noEmit",
     "test:rules": "firebase emulators:exec --config firebase.emulator.json --project demo-rokter-badhon --only firestore \"node --test --test-concurrency=1 rules-tests/firestore.test.cjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.0",
     "firebase": "12.10.0",
     "firebase-tools": "15.11.0"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }

@@ -1,34 +1,33 @@
-# Rokter Badhon Ghatail
+# Rokter Badhon Ghatail (রক্তের বাঁধন ঘাটাইল)
 
-Rokter Badhon Ghatail is a Bangla-first Flutter/Firebase application for the Ghatail blood-donor organization. Free V1 includes donor and blood-request workflows, donation history, notices, events and galleries, committee history, a public-safe member directory, localized profile management, and role-scoped administrative review.
+A React, TypeScript, Vite, and Tailwind CSS web application rewritten from the Flutter repository **Rokter Badhon Ghatail** (`Istiak00Sabit/rokter_badhon`).
 
-## Free V1 security model
+It provides a Bangla-first (with English switch) community blood-donor management portal for **Ghatail, Tangail**, preserving the core features, role-based access rules, Ghatail union/municipality & village/mahalla dataset, and the official 51-member 2025–2027 committee roster.
 
-- `users.access_role` is the only current authorization authority.
-- Firebase identities resolve through `auth_links/{firebaseAuthUid}` and fail closed on missing or inconsistent state.
-- Firestore Rules protect ordinary client reads and writes; sensitive account, lifecycle, and editorial mutations run only through the local trusted operator tool.
-- Trusted operations are transactionally audited and refuse non-`demo-*` projects or missing Auth/Firestore emulators.
-- Firebase Storage and direct image uploads are intentionally absent. Approved HTTPS image URLs may be published by trusted editorial operations after an external provider is selected.
-- Bangla (`bn`) is the first-launch default; English (`en`) is optional and persisted locally.
+## Features
 
-The frozen architecture, capability matrix, implementation history, recovery plan, and remaining production gates are in [`docs/`](docs/). In particular, [`docs/PRODUCTION_CHECKLIST.md`](docs/PRODUCTION_CHECKLIST.md) distinguishes completed code gates from owner-controlled deployment, migration, privacy, credentials, device, signing, and provider decisions.
+- **Localization**: Bangla (`bn`) by default with an instant English (`en`) toggle across navigation, labels, blood groups, roles, positions, dates, and counts.
+- **Role-Based Access Control**: Supports `developer_admin`, `leader`, `executive`, `committee`, and `member` permission scopes across screens and actions.
+- **Donor Directory & Submissions**: Search/filter active donors by blood group, name, or normalized Bangladeshi phone number (supports Bengali digits `০-৯`), submit new donors to the approval queue, edit donor records (authorized roles), and approve/reject pending submissions with duplicate-phone checks and audit logging.
+- **Emergency Blood Requests**: View active blood requests, post new requests, and review fulfilled/cancelled history (authorized roles).
+- **Committee & Past Terms**: Official 51-member 2025–2027 executive roster (`src/data/committee_2025_2027.json`) and archived 2023–2025 committee view with gallery.
+- **Member Directory & Ranklist**: Searchable public directory and top-donor ranking.
+- **Events & Notices**: Published notices and active events with image galleries, plus hidden/draft/archived review sections for `developer_admin` and `leader`.
+- **Donation History & Audit Log**: Role-guarded monthly donation history and immutable audit records for administrative actions.
+- **Registration & Profile**: Self-registration form with cascading Ghatail unions/municipalities and villages/mahallas (`src/data/ghatail_locations.json`), application status lookup, pending review queue (click-to-copy UID), and editable profile synced with the directory.
 
-## Local validation
+## Local Persistence & Auth Note
 
-Use a Flutter SDK compatible with the lockfile, Node.js, and Java 21. Resolve packages without changing the locked dependency graph, then run:
+This web rewrite runs completely client-side without connecting to live Firebase Authentication or Firestore. Application state, submissions, requests, profile updates, and audit logs are persisted in browser `localStorage` (`rokter_badhon_state_v1`), seeded with the bundled JSON datasets and five preview role accounts accessible directly from the sign-in screen.
 
-```text
-flutter pub get
-flutter analyze
-flutter test
-npm --prefix tools/operator test
+The original Firestore security rules (`firestore.rules`), indexes (`firestore.indexes.json`), rule tests (`rules-tests/`), and operator scripts (`tools/`, `admin_script/`) are kept in the repository for reference.
+
+## Development
+
+```bash
+npm install
+npm run dev      # Starts Vite dev server on port 3000
+npm run build    # Builds production bundle into dist/
+npm run lint     # Type-checks with tsc --noEmit
 npm run test:rules
 ```
-
-The Rules suite starts an isolated Firebase emulator against the explicit demo project. The trusted operator CLI is implemented under [`tools/operator/`](tools/operator/); keep both emulator hosts configured and never weaken its production guard.
-
-For the supported physical-phone workflows, see [`docs/PHONE_TESTING.md`](docs/PHONE_TESTING.md). The normal `flutter run` path uses real Firebase; the local-phone helper builds an emulator-configured debug APK, installs it, then applies `adb reverse` after installation.
-
-## Production boundary
-
-The repository is a code release candidate, not a deployed production release. Before distribution, the project owner must complete every unchecked item in the production checklist, including real Firebase project provisioning/deployment, App Check, production application identity and signing, privacy/retention approval, backup/recovery rehearsal, migration reconciliation, monitoring, external image-provider policy, and controlled APK/AAB device acceptance.

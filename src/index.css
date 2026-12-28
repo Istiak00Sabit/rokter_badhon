@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #E53935;
+  --color-primary-dark: #B71C1C;
+  --color-primary-light: #FFCDD2;
+  --color-background: #FAFAFA;
+  --color-surface: #FFFFFF;
+  --color-text-dark: #212121;
+  --color-text-grey: #757575;
+  --color-text-light: #BDBDBD;
+  --color-success: #43A047;
+  --color-warning: #FB8C00;
+  --color-error: #E53935;
+  --color-blood-red: #C62828;
+  --font-sans: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+    background-color: #FAFAFA;
+    color: #212121;
+    margin: 0;
+    padding: 0;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+/* Smooth hide scrollbar for horizontal blood group filter bar */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
