@@ -12,8 +12,8 @@ export const LanguageSwitch: React.FC<LanguageSwitchProps> = ({ onPrimary = fals
     <div
       role="group"
       aria-label={t('language')}
-      className={`inline-flex items-center gap-0.5 rounded-[18px] px-1 py-0.5 text-sm ${
-        onPrimary ? 'bg-white/15 text-white' : 'bg-[#E53935]/8 text-[#E53935]'
+      className={`inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-xs sm:text-sm ${
+        onPrimary ? 'bg-white/15 text-white backdrop-blur-sm' : 'bg-[#FDE8EA] text-[#8F111B]'
       }`}
     >
       <button

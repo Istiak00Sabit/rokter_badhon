@@ -1,13 +1,18 @@
 import React from 'react';
-import { Plus, Phone } from 'lucide-react';
+import { Plus, Phone, Copy, MapPin, Clock, HeartPulse } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
 import { canViewDonationHistory } from '../lib/constants';
 import { formatDateTime } from '../lib/dateFormatter';
 import type { BloodRequestModel } from '../types/models';
 
+function safeTelHref(phone: string): string | undefined {
+  const cleaned = phone.replace(/[^\d+]/g, '');
+  return cleaned.length >= 6 ? `tel:${cleaned}` : undefined;
+}
+
 export const BloodRequestView: React.FC = () => {
-  const { bloodRequests, currentUser, t, language, navigate, showToast } = useApp();
+  const { bloodRequests, currentUser, t, navigate, showToast } = useApp();
   const canViewTerminal = canViewDonationHistory(currentUser?.accessRole);
 
   const active = bloodRequests
@@ -20,7 +25,7 @@ export const BloodRequestView: React.FC = () => {
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     : [];
 
-  const handleCall = (phone: string) => {
+  const handleCopy = (phone: string) => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(phone).catch(() => {});
     }
@@ -31,24 +36,29 @@ export const BloodRequestView: React.FC = () => {
     <div className="flex flex-col min-h-full relative">
       <PageHeader title={t('blood_requests')} />
 
-      <main className="w-full max-w-4xl mx-auto px-4 lg:px-8 py-5 pb-24 space-y-6">
-        <section className="space-y-3">
+      <main className="w-full max-w-4xl mx-auto px-4 lg:px-8 py-5 pb-28 space-y-6">
+        <section className="space-y-3.5 animate-fade-up">
           {active.length === 0 ? (
-            <div className="py-16 text-center text-sm text-[#757575]">
-              {t('no_active_requests')}
+            <div className="surface-card rounded-[24px] py-16 px-6 text-center max-w-md mx-auto mt-6">
+              <div className="w-16 h-16 rounded-2xl bg-[#FDE8EA] text-[#C81E2B] flex items-center justify-center mx-auto mb-3.5">
+                <HeartPulse className="w-8 h-8" />
+              </div>
+              <p className="text-base font-semibold text-[#181314]">{t('no_active_requests')}</p>
             </div>
           ) : (
             active.map((req) => (
-              <RequestCard key={req.id} request={req} onCall={handleCall} />
+              <RequestCard key={req.id} request={req} onCopy={handleCopy} />
             ))
           )}
         </section>
 
         {canViewTerminal && terminal.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="text-lg font-bold text-[#212121] pt-2">{t('completed_history')}</h2>
+          <section className="space-y-3.5 animate-fade-up-delay-1">
+            <h2 className="text-lg font-bold text-[#181314] pt-2 tracking-tight">
+              {t('completed_history')}
+            </h2>
             {terminal.map((req) => (
-              <RequestCard key={req.id} request={req} onCall={handleCall} />
+              <RequestCard key={req.id} request={req} onCopy={handleCopy} />
             ))}
           </section>
         )}
@@ -57,7 +67,7 @@ export const BloodRequestView: React.FC = () => {
       <button
         type="button"
         onClick={() => navigate({ name: 'new_blood_request' })}
-        className="fixed bottom-20 lg:bottom-6 right-5 lg:right-8 z-30 h-13 px-5 rounded-2xl bg-[#E53935] hover:bg-[#B71C1C] text-white font-bold text-sm shadow-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
+        className="fixed bottom-[82px] lg:bottom-6 right-5 lg:right-8 z-30 h-12 px-5 rounded-2xl crimson-hero-bg text-white font-bold text-sm shadow-[0_12px_28px_-8px_rgba(143,17,27,0.75)] hover:brightness-105 active:scale-95 inline-flex items-center gap-2 transition-all cursor-pointer"
       >
         <Plus className="w-5 h-5" />
         <span>{t('new_request')}</span>
@@ -68,49 +78,89 @@ export const BloodRequestView: React.FC = () => {
 
 interface RequestCardProps {
   request: BloodRequestModel;
-  onCall: (phone: string) => void;
+  onCopy: (phone: string) => void;
 }
 
-const RequestCard: React.FC<RequestCardProps> = ({ request, onCall }) => {
+const RequestCard: React.FC<RequestCardProps> = ({ request, onCopy }) => {
   const { t, language } = useApp();
+  const isActive = request.status === 'active';
+  const telHref = safeTelHref(request.contactPhone);
 
   return (
-    <article className="bg-white rounded-[18px] border border-[#E53935]/10 shadow-sm p-4 flex items-start gap-3.5">
-      <div className="w-11 h-11 rounded-full bg-[#FFCDD2] text-[#E53935] font-bold text-sm flex items-center justify-center shrink-0 mt-0.5">
+    <article
+      className={`surface-card-interactive rounded-[22px] border p-4 sm:p-5 flex items-start gap-4 ${
+        isActive ? 'border-[#C81E2B]/20' : 'border-[#181314]/6 opacity-85'
+      }`}
+    >
+      <div
+        className={`w-13 h-13 rounded-2xl font-extrabold text-[15px] flex items-center justify-center shrink-0 mt-0.5 ${
+          isActive
+            ? 'crimson-hero-bg text-white shadow-[0_8px_18px_-8px_rgba(143,17,27,0.7)]'
+            : 'bg-[#EFEAE9] text-[#635B5C]'
+        }`}
+      >
         {request.bloodGroup}
       </div>
 
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2">
-          <h3 className="text-base font-bold text-[#212121]">
+          <h3 className="text-[16px] font-bold text-[#181314] leading-snug">
             {request.patientName ?? t('patient_unavailable')}
           </h3>
-          {request.status !== 'active' && (
-            <span className="text-[11px] font-bold text-[#757575] whitespace-nowrap shrink-0">
+          {!isActive && (
+            <span
+              className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
+                request.status === 'fulfilled' ? 'text-[#15803D]' : 'text-[#635B5C]'
+              }`}
+            >
               {t(`status.${request.status}`)}
             </span>
           )}
         </div>
-        <p className="text-sm text-[#212121] mt-0.5">{request.hospital}</p>
-        <p className="text-sm text-[#757575]">{request.location}</p>
+
+        <p className="text-sm font-semibold text-[#181314]/90 mt-1">{request.hospital}</p>
+        <p className="text-xs sm:text-[13px] text-[#635B5C] flex items-center gap-1.5 mt-0.5">
+          <MapPin className="w-3.5 h-3.5 shrink-0 text-[#C81E2B]/70" />
+          <span className="truncate">{request.location}</span>
+        </p>
+
         {request.requiredAt && (
-          <p className="text-xs text-[#757575] mt-1">
-            {t('needed')}: {formatDateTime(request.requiredAt, language)}
+          <p className="text-xs text-[#C2410C] font-medium flex items-center gap-1.5 mt-1.5">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {t('needed')}: {formatDateTime(request.requiredAt, language)}
+            </span>
           </p>
         )}
-        <div className="mt-2 pt-2 border-t border-black/6 flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-xs text-[#757575]">
-            {t('contact')}: <span className="font-medium text-[#212121]">{request.contactName}</span>{' '}
-            — <span className="font-mono tabular-nums">{request.contactPhone}</span>
+
+        <div className="mt-3 pt-3 border-t border-[#181314]/7 flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-xs text-[#635B5C] min-w-0">
+            {t('contact')}:{' '}
+            <span className="font-semibold text-[#181314]">{request.contactName}</span>{' '}
+            <span aria-hidden="true">·</span>{' '}
+            <span className="font-mono tabular-nums text-[#181314]/85">{request.contactPhone}</span>
           </p>
-          <button
-            type="button"
-            onClick={() => onCall(request.contactPhone)}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FFCDD2]/60 text-[#B71C1C] hover:bg-[#E53935] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Phone className="w-3.5 h-3.5" />
-            <span>{t('call')}</span>
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onCopy(request.contactPhone)}
+              aria-label={t('copy_phone')}
+              title={t('copy_phone')}
+              className="h-9 w-9 rounded-xl bg-[#F7F4F3] text-[#635B5C] hover:text-[#181314] hover:bg-[#EFEAE9] inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            {telHref ? (
+              <a
+                href={telHref}
+                className="h-9 px-3.5 rounded-xl bg-[#C81E2B] hover:bg-[#8F111B] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all active:scale-95 shadow-[0_6px_14px_-6px_rgba(143,17,27,0.7)]"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>{t('call')}</span>
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
     </article>

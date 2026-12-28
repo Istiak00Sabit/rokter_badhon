@@ -1,0 +1,53 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny everything unless explicitly allowed below
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'khishtiak@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    // Member profile photos: readable by signed-in users, writable only by the owning user
+    match /profile_photos/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && fileName.size() <= 128
+        && isValidImageUpload();
+      allow delete: if signedIn() && (request.auth.uid == uid || isBootstrappedAdmin());
+    }
+
+    // Event and committee gallery images: readable by signed-in users, managed only by verified admin
+    match /events/{eventId}/{fileName} {
+      allow read: if signedIn();
+      allow create, update: if isBootstrappedAdmin()
+        && fileName.size() <= 128
+        && isValidImageUpload();
+      allow delete: if isBootstrappedAdmin();
+    }
+
+    match /committee/{termId}/{fileName} {
+      allow read: if signedIn();
+      allow create, update: if isBootstrappedAdmin()
+        && fileName.size() <= 128
+        && isValidImageUpload();
+      allow delete: if isBootstrappedAdmin();
+    }
+  }
+}

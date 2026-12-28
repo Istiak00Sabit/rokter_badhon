@@ -10,15 +10,18 @@
     "test:rules": "firebase emulators:exec --config firebase.emulator.json --project demo-rokter-badhon --only firestore \"node --test --test-concurrency=1 rules-tests/firestore.test.cjs\""
   },
   "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@firebase/rules-unit-testing": "5.0.0",
-    "firebase": "12.10.0",
-    "firebase-tools": "15.11.0"
+    "eslint": "^10.17.0",
+    "firebase-tools": "15.11.0",
+    "vite-plugin-pwa": "^2.0.0"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "firebase": "12.10.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

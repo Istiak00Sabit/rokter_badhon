@@ -3,11 +3,11 @@ import {
   Search,
   Phone,
   MapPin,
-  User as UserIcon,
   Calendar,
   Pencil,
   UserPlus,
   Droplet,
+  Copy,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
@@ -17,6 +17,11 @@ import { genderLabel } from '../lib/translations';
 import { tryNormalizePhone } from '../lib/authIdentity';
 
 const PAGE_SIZE = 12;
+
+function safeTelHref(phone: string): string | undefined {
+  const cleaned = phone.replace(/[^\d+]/g, '');
+  return cleaned.length >= 6 ? `tel:${cleaned}` : undefined;
+}
 
 export const DonorListView: React.FC = () => {
   const { donors, currentUser, t, language, navigate, showToast } = useApp();
@@ -71,7 +76,7 @@ export const DonorListView: React.FC = () => {
     setVisibleCount(PAGE_SIZE);
   };
 
-  const handleCallClick = (phone: string) => {
+  const handleCopyPhone = (phone: string) => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(phone).catch(() => {});
     }
@@ -83,17 +88,17 @@ export const DonorListView: React.FC = () => {
       <PageHeader
         title={t('donors')}
         right={
-          <span className="bg-white/20 text-white text-xs md:text-[13px] font-semibold px-2.5 py-1 rounded-xl tabular-nums whitespace-nowrap">
+          <span className="bg-white/18 text-white text-xs md:text-[13px] font-semibold px-3 py-1 rounded-full tabular-nums whitespace-nowrap">
             {t('donors_loaded_count', { count: formatCount(displayed.length, language) })}
           </span>
         }
       />
 
-      {/* Sticky Search & Filter bar */}
-      <div className="bg-white border-b border-black/8 px-4 lg:px-8 py-3">
+      {/* Frosted Sticky Search & Blood Group Filter Bar */}
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 bg-white/92 backdrop-blur-md border-b border-[#181314]/8 px-4 lg:px-8 py-3">
         <div className="max-w-5xl mx-auto space-y-2.5">
           <form onSubmit={handleIndexedSearch} className="relative">
-            <Search className="w-5 h-5 text-[#E53935] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4.5 h-4.5 text-[#C81E2B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchInput}
@@ -102,17 +107,17 @@ export const DonorListView: React.FC = () => {
                 if (!e.target.value.trim()) setIndexedQuery('');
               }}
               placeholder={t('search_donors')}
-              className="w-full rounded-xl bg-[#FAFAFA] pl-11 pr-20 py-2.5 text-sm text-[#212121] placeholder:text-[#757575] focus:outline-none focus:ring-2 focus:ring-[#E53935]/30"
+              className="w-full rounded-xl bg-[#F7F4F3] border border-[#181314]/8 pl-10 pr-24 py-2.5 text-sm text-[#181314] placeholder:text-[#635B5C] focus:bg-white focus:border-[#C81E2B] focus:outline-none focus:ring-2 focus:ring-[#C81E2B]/15 transition-all"
             />
             <button
               type="submit"
-              className="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 text-xs font-semibold text-[#E53935] hover:bg-[#FFCDD2]/30 rounded-lg transition-colors cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 text-xs font-bold text-[#C81E2B] hover:bg-[#FDE8EA] rounded-lg transition-colors cursor-pointer"
             >
               {t('donor_indexed_search').split(' ')[0]}
             </button>
           </form>
 
-          <div className="flex items-center justify-between gap-2 text-xs text-[#757575]">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#635B5C]">
             <p className="truncate">
               {indexedQuery ? t('donor_indexed_search_active') : t('donor_indexed_search_hint')}
             </p>
@@ -120,7 +125,7 @@ export const DonorListView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleClearSearch}
-                className="text-[#E53935] font-semibold shrink-0 hover:underline cursor-pointer"
+                className="text-[#C81E2B] font-semibold shrink-0 hover:underline cursor-pointer"
               >
                 {t('clear_search')}
               </button>
@@ -138,10 +143,10 @@ export const DonorListView: React.FC = () => {
                     setSelectedGroup(filter);
                     setVisibleCount(PAGE_SIZE);
                   }}
-                  className={`px-3.5 py-1.5 rounded-full text-[13px] border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`h-9 px-3.5 rounded-xl text-[13px] border transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer ${
                     selected
-                      ? 'bg-[#E53935] text-white border-[#E53935] font-bold'
-                      : 'bg-[#FAFAFA] text-[#757575] border-[#BDBDBD] hover:border-[#E53935]/50 font-normal'
+                      ? 'bg-[#C81E2B] text-white border-[#C81E2B] font-bold shadow-[0_4px_12px_-4px_rgba(200,30,43,0.55)]'
+                      : 'bg-[#F7F4F3] text-[#635B5C] border-transparent hover:border-[#C81E2B]/30 hover:text-[#181314] font-medium'
                   }`}
                 >
                   {filter === 'all' ? t('all_blood_groups') : filter}
@@ -152,96 +157,118 @@ export const DonorListView: React.FC = () => {
         </div>
       </div>
 
-      <main className="w-full max-w-5xl mx-auto px-4 lg:px-8 py-4 pb-24">
+      <main className="w-full max-w-5xl mx-auto px-4 lg:px-8 py-5 pb-28">
         {displayed.length === 0 ? (
-          <div className="py-20 text-center">
-            <Droplet className="w-16 h-16 text-[#BDBDBD] mx-auto mb-3" />
-            <p className="text-base text-[#757575]">
+          <div className="surface-card rounded-[24px] py-16 px-6 text-center max-w-md mx-auto mt-6">
+            <div className="w-16 h-16 rounded-2xl bg-[#FDE8EA] text-[#C81E2B] flex items-center justify-center mx-auto mb-3.5">
+              <Droplet className="w-8 h-8" />
+            </div>
+            <p className="text-base font-semibold text-[#181314]">
               {searchInput || indexedQuery ? t('donor_no_matches_loaded') : t('no_donors')}
             </p>
           </div>
         ) : (
           <>
             {(searchInput || hasMore) && (
-              <p className="text-xs text-[#757575] mb-3">
+              <p className="text-xs text-[#635B5C] mb-3.5">
                 {hasMore ? t('donor_search_partial') : t('donor_search_complete')}
               </p>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {displayed.map((donor) => (
-                <article
-                  key={donor.id}
-                  className="bg-white rounded-[14px] p-3.5 shadow-[0_2px_8px_rgba(0,0,0,0.05)] border border-black/5 flex items-center gap-3.5"
-                >
-                  <div className="w-[52px] h-[52px] rounded-full bg-[#FFCDD2] border-[1.5px] border-[#E53935] flex items-center justify-center shrink-0">
-                    <span className="text-sm font-bold text-[#E53935]">{donor.bloodGroup}</span>
-                  </div>
-
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <h3 className="text-[15px] font-bold text-[#212121] truncate">{donor.name}</h3>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[#757575]">
-                      <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                        <Phone className="w-3.5 h-3.5" />
-                        {donor.phone}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 animate-fade-up">
+              {displayed.map((donor) => {
+                const telHref = safeTelHref(donor.phone);
+                const locationText = [donor.village, donor.union].filter(Boolean).join(', ');
+                return (
+                  <article
+                    key={donor.id}
+                    className="group surface-card-interactive rounded-[20px] p-4 border border-[#181314]/5 hover:border-[#C81E2B]/25 flex items-center gap-3.5"
+                  >
+                    <div className="drop-hover-icon w-[54px] h-[54px] rounded-2xl crimson-hero-bg text-white flex items-center justify-center shrink-0 shadow-[0_8px_18px_-8px_rgba(143,17,27,0.65)] transition-transform duration-200 group-hover:scale-105">
+                      <span className="text-[15px] font-extrabold tracking-tight">
+                        {donor.bloodGroup}
                       </span>
-                      {donor.gender && (
-                        <span className="inline-flex items-center gap-1">
-                          <UserIcon className="w-3.5 h-3.5" />
-                          {genderLabel(language, donor.gender)}
+                    </div>
+
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h3 className="text-[15.5px] font-bold text-[#181314] truncate">
+                          {donor.name}
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[#635B5C]">
+                        <span className="font-mono tabular-nums text-[#181314]/85 font-medium">
+                          {donor.phone}
                         </span>
+                        {donor.gender && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{genderLabel(language, donor.gender)}</span>
+                          </>
+                        )}
+                      </div>
+
+                      {locationText && (
+                        <p className="text-xs text-[#635B5C] flex items-center gap-1.5 truncate">
+                          <MapPin className="w-3.5 h-3.5 shrink-0 text-[#C81E2B]/70" />
+                          <span className="truncate">{locationText}</span>
+                        </p>
+                      )}
+                      {donor.lastDonatedAt && (
+                        <p className="text-xs text-[#635B5C] flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 shrink-0 text-[#15803D]" />
+                          <span className="truncate">
+                            {t('last_recorded_donation')}:{' '}
+                            {formatShortDate(donor.lastDonatedAt, language)}
+                          </span>
+                        </p>
                       )}
                     </div>
-                    {(donor.village || donor.union) && (
-                      <p className="text-xs text-[#757575] flex items-center gap-1 truncate">
-                        <MapPin className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">
-                          {[donor.village, donor.union].filter(Boolean).join(', ')}
-                        </span>
-                      </p>
-                    )}
-                    {donor.lastDonatedAt && (
-                      <p className="text-xs text-[#757575] flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">
-                          {t('last_recorded_donation')}: {formatShortDate(donor.lastDonatedAt, language)}
-                        </span>
-                      </p>
-                    )}
-                  </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    {allowEdit && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {allowEdit && (
+                        <button
+                          type="button"
+                          onClick={() => navigate({ name: 'add_donor', editingDonorId: donor.id })}
+                          title={t('edit_donor')}
+                          aria-label={t('edit_donor')}
+                          className="w-10 h-10 rounded-xl text-[#635B5C] hover:text-[#C81E2B] hover:bg-[#FDE8EA] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => navigate({ name: 'add_donor', editingDonorId: donor.id })}
-                        title={t('edit_donor')}
-                        aria-label={t('edit_donor')}
-                        className="p-2 rounded-full text-[#E53935] hover:bg-[#FFCDD2]/30 transition-colors cursor-pointer"
+                        onClick={() => handleCopyPhone(donor.phone)}
+                        title={t('copy_phone')}
+                        aria-label={t('copy_phone')}
+                        className="w-10 h-10 rounded-xl bg-[#F7F4F3] text-[#635B5C] hover:text-[#181314] hover:bg-[#EFEAE9] flex items-center justify-center transition-colors cursor-pointer"
                       >
-                        <Pencil className="w-4 h-4" />
+                        <Copy className="w-4 h-4" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleCallClick(donor.phone)}
-                      title={t('call')}
-                      aria-label={t('call')}
-                      className="w-9 h-9 rounded-full bg-[#FFCDD2] text-[#E53935] hover:bg-[#E53935] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <Phone className="w-4 h-4" />
-                    </button>
-                  </div>
-                </article>
-              ))}
+                      {telHref ? (
+                        <a
+                          href={telHref}
+                          title={t('call')}
+                          aria-label={t('call')}
+                          className="w-10 h-10 rounded-xl bg-[#FDE8EA] text-[#C81E2B] hover:bg-[#C81E2B] hover:text-white flex items-center justify-center transition-all active:scale-95"
+                        >
+                          <Phone className="w-4 h-4" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
 
             {hasMore && (
-              <div className="mt-5 text-center">
+              <div className="mt-6 text-center">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                  className="px-6 py-2.5 rounded-xl border border-[#E53935] text-[#E53935] text-sm font-semibold hover:bg-[#FFCDD2]/20 transition-colors cursor-pointer"
+                  className="h-11 px-7 rounded-xl bg-white border border-[#C81E2B]/40 text-[#C81E2B] text-sm font-bold hover:bg-[#FDE8EA] transition-all active:scale-95 cursor-pointer shadow-sm"
                 >
                   {t('load_more')}
                 </button>
@@ -255,9 +282,9 @@ export const DonorListView: React.FC = () => {
         <button
           type="button"
           onClick={() => navigate({ name: 'add_donor' })}
-          className="fixed bottom-20 lg:bottom-6 right-5 lg:right-8 z-30 h-13 px-5 rounded-2xl bg-[#E53935] hover:bg-[#B71C1C] text-white font-bold text-sm shadow-lg inline-flex items-center gap-2 transition-colors cursor-pointer"
+          className="fixed bottom-[82px] lg:bottom-6 right-5 lg:right-8 z-30 h-12 px-5 rounded-2xl crimson-hero-bg text-white font-bold text-sm shadow-[0_12px_28px_-8px_rgba(143,17,27,0.75)] hover:brightness-105 active:scale-95 inline-flex items-center gap-2 transition-all cursor-pointer"
         >
-          <UserPlus className="w-5 h-5" />
+          <UserPlus className="w-4.5 h-4.5" />
           <span>{t('add_donor')}</span>
         </button>
       )}

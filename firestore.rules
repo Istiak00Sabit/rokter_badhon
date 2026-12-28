@@ -1,48 +1,96 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} { allow read, write: if false; }
+
     function signedIn() { return request.auth != null; }
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isBootstrappedAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'khishtiak@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
     function linkPath() { return /databases/$(database)/documents/auth_links/$(request.auth.uid); }
     function userPath(id) { return /databases/$(database)/documents/users/$(id); }
     function directoryPath(id) { return /databases/$(database)/documents/user_directory/$(id); }
-    function ownId() { return get(linkPath()).data.user_id; }
+    function ownId() {
+      return isBootstrappedAdmin() && !exists(linkPath())
+        ? request.auth.uid
+        : get(linkPath()).data.user_id;
+    }
     function knownRole(role) {
       return role in ['developer_admin', 'leader', 'executive', 'committee', 'member'];
     }
-    function admitted() {
+    function hasActiveLink() {
       return signedIn()
         && exists(linkPath()) && get(linkPath()).data.active == true
-        && ownId() is string && ownId().size() > 0 && !ownId().matches('.*[/].*')
-        && exists(userPath(ownId()))
-        && get(userPath(ownId())).data.active == true
-        && get(userPath(ownId())).data.login_enabled == true
-        && knownRole(get(userPath(ownId())).data.access_role);
+        && isValidId(get(linkPath()).data.user_id)
+        && exists(userPath(get(linkPath()).data.user_id))
+        && get(userPath(get(linkPath()).data.user_id)).data.active == true
+        && get(userPath(get(linkPath()).data.user_id)).data.login_enabled == true
+        && knownRole(get(userPath(get(linkPath()).data.user_id)).data.access_role);
+    }
+    function admitted() {
+      return isBootstrappedAdmin() || hasActiveLink();
     }
     function unlinkedOwn(uid) {
-      return signedIn() && uid == request.auth.uid && !exists(linkPath());
+      return signedIn() && isValidId(uid) && uid == request.auth.uid && !exists(linkPath());
     }
-    function nullableString(value) { return value == null || value is string; }
+    function nullableString(value, maxLen) {
+      return value == null || (value is string && value.size() <= maxLen);
+    }
+    function validUrl(url) {
+      return url == null || (url is string && url.size() <= 2048 && url.matches('^https://[^/]+.*$'));
+    }
+    function validBloodGroup(bg) {
+      return bg in ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+    }
+    function validBdPhone(phone) {
+      return phone is string && phone.size() == 11 && phone.matches('^01[3-9][0-9]{8}$');
+    }
+    function roleIn(roles) {
+      return isBootstrappedAdmin() || (hasActiveLink() && get(userPath(ownId())).data.access_role in roles);
+    }
+    function editorial() { return roleIn(['developer_admin', 'leader']); }
+    function history() { return roleIn(['developer_admin', 'leader', 'executive']); }
+    function isDevAdmin() { return roleIn(['developer_admin']); }
+
     function validUser(u) {
       return u.keys().hasAll(['name','phone','email','blood_group','profession','address','photo_url',
           'access_role','active','login_enabled','preferred_language','created_at','created_by','updated_at','updated_by'])
         && u.keys().hasOnly(['name','phone','email','blood_group','profession','address','photo_url',
           'access_role','active','login_enabled','preferred_language','created_at','created_by','updated_at','updated_by'])
-        && u.name is string && u.phone is string && nullableString(u.email)
-        && nullableString(u.blood_group) && nullableString(u.profession) && nullableString(u.address)
-        && nullableString(u.preferred_language)
-        && (u.photo_url == null || (u.photo_url is string && u.photo_url.size() <= 2048 && u.photo_url.matches('https://[^/]+.*')))
+        && u.name is string && u.name.size() > 0 && u.name.size() <= 120
+        && validBdPhone(u.phone)
+        && nullableString(u.email, 160)
+        && (u.blood_group == null || validBloodGroup(u.blood_group))
+        && nullableString(u.profession, 120)
+        && nullableString(u.address, 300)
+        && (u.preferred_language == null || u.preferred_language in ['bn', 'en'])
+        && validUrl(u.photo_url)
         && knownRole(u.access_role) && u.active is bool && u.login_enabled is bool
         && u.created_at is timestamp && u.updated_at is timestamp
-        && nullableString(u.created_by) && nullableString(u.updated_by);
+        && nullableString(u.created_by, 128) && nullableString(u.updated_by, 128);
+    }
+    function validDirectory(d) {
+      return d.keys().hasAll(['name','phone','blood_group','profession','photo_url','active'])
+        && d.keys().hasOnly(['name','phone','blood_group','profession','photo_url','active'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && validBdPhone(d.phone)
+        && (d.blood_group == null || validBloodGroup(d.blood_group))
+        && nullableString(d.profession, 120)
+        && validUrl(d.photo_url)
+        && d.active is bool;
     }
     function projection(u) {
       return {'name': u.name, 'phone': u.phone, 'blood_group': u.blood_group,
         'profession': u.profession, 'photo_url': u.photo_url, 'active': u.active};
     }
-    // Called independently by BOTH write rules. At most five distinct document
-    // accesses per write: link, User before/after, directory before/after.
     function ownProfileChange(id, before, after) {
-      return admitted() && id == ownId() && validUser(before) && validUser(after)
+      return hasActiveLink() && id == ownId() && validUser(before) && validUser(after)
         && after.diff(before).affectedKeys().hasOnly(['name','email','blood_group','profession',
           'address','preferred_language','updated_at','updated_by'])
         && after.diff(before).affectedKeys().hasAny(['name','email','blood_group','profession','address','preferred_language'])
@@ -50,110 +98,152 @@ service cloud.firestore {
         && get(directoryPath(id)).data == projection(before)
         && getAfter(directoryPath(id)).data == projection(after);
     }
+
+    function validRegistrationRequest(r) {
+      return r.keys().hasAll(['auth_uid','name','phone','email','blood_group','profession','address','union','village',
+          'status','requested_at','approved_by','approved_at','rejected_by','rejected_at','linked_user_id'])
+        && r.keys().hasOnly(['auth_uid','name','phone','email','blood_group','profession','address','union','village',
+          'status','requested_at','approved_by','approved_at','rejected_by','rejected_at','linked_user_id'])
+        && r.auth_uid is string && r.auth_uid.size() > 0 && r.auth_uid.size() <= 128
+        && r.name is string && r.name.size() > 0 && r.name.size() <= 120
+        && validBdPhone(r.phone)
+        && nullableString(r.email, 160)
+        && (r.blood_group == null || validBloodGroup(r.blood_group))
+        && nullableString(r.profession, 120)
+        && nullableString(r.address, 300)
+        && r.union is string && r.union.size() > 0 && r.union.size() <= 120
+        && r.village is string && r.village.size() > 0 && r.village.size() <= 120
+        && r.status in ['pending','approved','rejected']
+        && r.requested_at is timestamp
+        && nullableString(r.approved_by, 128) && (r.approved_at == null || r.approved_at is timestamp)
+        && nullableString(r.rejected_by, 128) && (r.rejected_at == null || r.rejected_at is timestamp)
+        && nullableString(r.linked_user_id, 128);
+    }
+
     match /registration_requests/{uid} {
-      allow get: if unlinkedOwn(uid)
-        || (admitted() && editorial() && resource.data.status == 'pending');
+      allow get: if isValidId(uid) && (
+        unlinkedOwn(uid)
+        || (admitted() && editorial() && resource.data.status == 'pending')
+        || isBootstrappedAdmin()
+      );
       allow list: if admitted() && editorial() && resource.data.status == 'pending';
-      allow create: if unlinkedOwn(uid)
-        && request.resource.data.keys().hasAll(['auth_uid','name','phone','email','blood_group','profession','address','union', 'village',
-          'status','requested_at','approved_by','approved_at','rejected_by','rejected_at','linked_user_id'])
-        && request.resource.data.keys().hasOnly(['auth_uid','name','phone','email','blood_group','profession','address','union', 'village',
-          'status','requested_at','approved_by','approved_at','rejected_by','rejected_at','linked_user_id'])
+      allow create: if isValidId(uid) && unlinkedOwn(uid)
+        && validRegistrationRequest(request.resource.data)
         && request.resource.data.auth_uid == request.auth.uid
-        && request.resource.data.name is string && request.resource.data.phone is string
-        && nullableString(request.resource.data.email)
-        && nullableString(request.resource.data.blood_group)
-        && nullableString(request.resource.data.profession)
-        && nullableString(request.resource.data.address)
-        && request.resource.data.union is string && request.resource.data.union.size() > 0
-        && request.resource.data.village is string && request.resource.data.village.size() > 0
-        && request.resource.data.status == 'pending' && request.resource.data.requested_at == request.time
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requested_at == request.time
         && request.resource.data.approved_by == null && request.resource.data.approved_at == null
         && request.resource.data.rejected_by == null && request.resource.data.rejected_at == null
         && request.resource.data.linked_user_id == null;
+      allow update: if isValidId(uid) && isBootstrappedAdmin()
+        && validRegistrationRequest(request.resource.data)
+        && resource.data.status == 'pending'
+        && request.resource.data.auth_uid == resource.data.auth_uid
+        && request.resource.data.requested_at == resource.data.requested_at
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['status','approved_by','approved_at','rejected_by','rejected_at','linked_user_id']
+        );
     }
-    match /auth_links/{uid} {
-      allow get: if signedIn() && uid == request.auth.uid;
-    }
-    match /users/{id} {
-      allow get: if admitted() && id == ownId();
-      allow update: if ownProfileChange(id, resource.data, request.resource.data);
-    }
-    match /user_directory/{id} {
-      allow read: if admitted() && resource.data.active == true;
-      allow update: if ownProfileChange(id, get(userPath(id)).data, getAfter(userPath(id)).data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group','profession'])
-        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group','profession']);
-    }
-    function roleIn(roles) { return get(userPath(ownId())).data.access_role in roles; }
 
-    function editorial() { return roleIn(['developer_admin', 'leader']); }
-    function history() { return roleIn(['developer_admin', 'leader', 'executive']); }
-    function validId(id) { return id is string && id.size() > 0 && !id.matches('.*[/].*'); }
+    match /auth_links/{uid} {
+      allow get: if isValidId(uid) && signedIn() && (uid == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isValidId(uid) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['user_id','active','created_at','created_by'])
+        && request.resource.data.keys().hasOnly(['user_id','active','created_at','created_by'])
+        && isValidId(request.resource.data.user_id)
+        && request.resource.data.active is bool
+        && request.resource.data.created_at == request.time
+        && request.resource.data.created_by is string && request.resource.data.created_by.size() <= 128;
+    }
+
+    match /users/{id} {
+      allow get: if isValidId(id) && ((hasActiveLink() && id == ownId()) || isBootstrappedAdmin());
+      allow create: if isValidId(id) && isBootstrappedAdmin() && validUser(request.resource.data);
+      allow update: if isValidId(id) && validUser(request.resource.data) && (
+        ownProfileChange(id, resource.data, request.resource.data)
+        || (isBootstrappedAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name','email','blood_group','profession','address','photo_url',
+          'access_role','active','login_enabled','preferred_language','updated_at','updated_by'
+        ]))
+      );
+    }
+
+    match /user_directory/{id} {
+      allow get: if isValidId(id) && admitted() && (resource.data.active == true || isBootstrappedAdmin());
+      allow list: if admitted() && resource.data.active == true;
+      allow create: if isValidId(id) && isBootstrappedAdmin() && validDirectory(request.resource.data);
+      allow update: if isValidId(id) && validDirectory(request.resource.data) && (
+        (ownProfileChange(id, get(userPath(id)).data, getAfter(userPath(id)).data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group','profession'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group','profession']))
+        || (isBootstrappedAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name','phone','blood_group','profession','photo_url','active'
+        ]))
+      );
+    }
+
     function eventReadable(e) { return e.active == true || (e.active == false && editorial()); }
+
     function validDonor(d) {
-      return (
-          (d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila',
-              'district','profession','linked_user_id','active','last_donated_at','total_donations',
-              'created_at','created_by','updated_at','updated_by'])
-            && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila',
-              'district','profession','linked_user_id','active','last_donated_at','total_donations',
-              'created_at','created_by','updated_at','updated_by']))
-          ||
-          (d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila',
-              'district','profession','linked_user_id','active','last_donated_at','total_donations',
-              'created_at','created_by','updated_at','updated_by'])
-            && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila',
-              'district','profession','linked_user_id','active','last_donated_at','total_donations',
-              'created_at','created_by','updated_at','updated_by']))
-        )
-        && d.name is string && d.phone is string && d.blood_group is string
-        && nullableString(d.gender) && nullableString(d.village) && nullableString(d.union)
-        && d.upazila is string && d.district is string && nullableString(d.profession)
-        && (d.photo_url == null || (d.photo_url is string && d.photo_url.size() <= 2048
-          && d.photo_url.matches('https://[^/]+.*')))
-        && nullableString(d.linked_user_id) && d.active is bool
+      return d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila',
+          'district','profession','linked_user_id','active','last_donated_at','total_donations',
+          'created_at','created_by','updated_at','updated_by'])
+        && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila',
+          'district','profession','linked_user_id','active','last_donated_at','total_donations',
+          'created_at','created_by','updated_at','updated_by'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && validBdPhone(d.phone)
+        && validBloodGroup(d.blood_group)
+        && (d.gender == null || d.gender in ['male', 'female', 'other'])
+        && nullableString(d.village, 120) && nullableString(d.union, 120)
+        && d.upazila is string && d.upazila.size() > 0 && d.upazila.size() <= 80
+        && d.district is string && d.district.size() > 0 && d.district.size() <= 80
+        && nullableString(d.profession, 120)
+        && validUrl(d.photo_url)
+        && nullableString(d.linked_user_id, 128) && d.active is bool
         && (d.last_donated_at == null || d.last_donated_at is timestamp)
         && d.total_donations is int && d.total_donations >= 0
-        && d.created_at is timestamp && d.created_by is string
-        && d.updated_at is timestamp && d.updated_by is string;
+        && d.created_at is timestamp && d.created_by is string && d.created_by.size() <= 128
+        && d.updated_at is timestamp && d.updated_by is string && d.updated_by.size() <= 128;
     }
+
     function validDonorPayload(d) {
-      return (
-          (d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession'])
-            && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession']))
-          ||
-          (d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession'])
-            && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession']))
-        )
-        && d.name is string && d.name.size() > 0 && d.phone is string && d.phone.size() > 0
-        && d.blood_group is string && d.blood_group.size() > 0
-        && nullableString(d.gender) && nullableString(d.village) && nullableString(d.union)
-        && d.upazila is string && d.upazila.size() > 0 && d.district is string && d.district.size() > 0
-        && nullableString(d.profession)
-        && (d.photo_url == null || (d.photo_url is string && d.photo_url.size() <= 2048
-          && d.photo_url.matches('https://[^/]+.*')));
+      return d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession'])
+        && d.keys().hasOnly(['name','phone','blood_group','gender','photo_url','village','union','upazila','district','profession'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && validBdPhone(d.phone)
+        && validBloodGroup(d.blood_group)
+        && (d.gender == null || d.gender in ['male', 'female', 'other'])
+        && nullableString(d.village, 120) && nullableString(d.union, 120)
+        && d.upazila is string && d.upazila.size() > 0 && d.upazila.size() <= 80
+        && d.district is string && d.district.size() > 0 && d.district.size() <= 80
+        && nullableString(d.profession, 120)
+        && validUrl(d.photo_url);
     }
+
     function validDonorSubmission(s) {
       return s.keys().hasAll(['donor_payload','committee_assignment_id','submitted_by','submitted_at','status',
           'approved_by','approved_at','rejected_by','rejected_at','rejection_reason','donor_id'])
         && s.keys().hasOnly(['donor_payload','committee_assignment_id','submitted_by','submitted_at','status',
           'approved_by','approved_at','rejected_by','rejected_at','rejection_reason','donor_id'])
-        && validDonorPayload(s.donor_payload) && nullableString(s.committee_assignment_id)
-        && s.submitted_by is string && s.submitted_at is timestamp && s.status in ['pending','approved','rejected']
-        && nullableString(s.approved_by) && (s.approved_at == null || s.approved_at is timestamp)
-        && nullableString(s.rejected_by) && (s.rejected_at == null || s.rejected_at is timestamp)
-        && nullableString(s.rejection_reason) && nullableString(s.donor_id);
+        && validDonorPayload(s.donor_payload)
+        && nullableString(s.committee_assignment_id, 128)
+        && s.submitted_by is string && s.submitted_by.size() > 0 && s.submitted_by.size() <= 128
+        && s.submitted_at is timestamp && s.status in ['pending','approved','rejected']
+        && nullableString(s.approved_by, 128) && (s.approved_at == null || s.approved_at is timestamp)
+        && nullableString(s.rejected_by, 128) && (s.rejected_at == null || s.rejected_at is timestamp)
+        && nullableString(s.rejection_reason, 500) && nullableString(s.donor_id, 128);
     }
+
     function activeCommitteeParticipant(s) {
-      return validId(s.committee_assignment_id)
+      return isValidId(s.committee_assignment_id)
         && get(/databases/$(database)/documents/committee_assignments/$(s.committee_assignment_id)).data.active == true
         && get(/databases/$(database)/documents/committee_assignments/$(s.committee_assignment_id)).data.user_id == ownId()
-        && validId(get(/databases/$(database)/documents/committee_assignments/$(s.committee_assignment_id)).data.term_id)
+        && isValidId(get(/databases/$(database)/documents/committee_assignments/$(s.committee_assignment_id)).data.term_id)
         && get(/databases/$(database)/documents/committee_terms/$(
           get(/databases/$(database)/documents/committee_assignments/$(s.committee_assignment_id)).data.term_id)).data.active == true;
     }
-    // Registry stays false/missing until owner-reviewed historical backfill.
+
     function donorPhoneKeyPath(phone) {
       return /databases/$(database)/documents/donor_phone_keys/$(phone);
     }
@@ -163,25 +253,42 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/system_config/donor_phone_registry).data.schema_version == 1;
     }
     function validPhoneKey(k, phone) {
-      return phone.matches('01[3-9][0-9]{8}')
+      return validBdPhone(phone)
         && k.keys().hasAll(['phone','donor_id','reserved_at','reserved_by'])
         && k.keys().hasOnly(['phone','donor_id','reserved_at','reserved_by'])
-        && k.phone == phone && validId(k.donor_id)
+        && k.phone == phone && isValidId(k.donor_id)
         && k.reserved_at == request.time && k.reserved_by == ownId();
     }
+
     match /system_config/{id} {
-      allow get: if id == 'donor_phone_registry' && admitted() && editorial();
+      allow get: if (id == 'donor_phone_registry' && admitted() && editorial())
+        || (id == 'app_branding' && admitted());
+      allow create, update: if isBootstrappedAdmin() && (
+        (id == 'donor_phone_registry'
+          && request.resource.data.keys().hasAll(['ready','schema_version'])
+          && request.resource.data.keys().hasOnly(['ready','schema_version'])
+          && request.resource.data.ready is bool
+          && request.resource.data.schema_version is int)
+        || (id == 'app_branding'
+          && request.resource.data.keys().hasAll(['hero_image_url','updated_at','updated_by'])
+          && request.resource.data.keys().hasOnly(['hero_image_url','updated_at','updated_by'])
+          && validUrl(request.resource.data.hero_image_url)
+          && request.resource.data.updated_at == request.time
+          && nullableString(request.resource.data.updated_by, 128))
+      );
     }
+
     match /donor_phone_keys/{phone} {
-      // Individual checks support transactional uniqueness; enumeration
-      // and client-side changes/deletions remain forbidden.
-      allow get: if admitted() && editorial() && phone.matches('01[3-9][0-9]{8}');
-      allow create: if admitted() && editorial() && donorRegistryReady()
-        && validPhoneKey(request.resource.data, phone)
-        && !exists(/databases/$(database)/documents/donors/$(request.resource.data.donor_id))
-        && getAfter(/databases/$(database)/documents/donor_submissions/$(request.resource.data.donor_id)).data.status == 'approved'
-        && getAfter(/databases/$(database)/documents/donor_submissions/$(request.resource.data.donor_id)).data.approved_by == ownId();
+      allow get: if admitted() && editorial() && validBdPhone(phone);
+      allow create: if admitted() && editorial() && validPhoneKey(request.resource.data, phone) && (
+        (donorRegistryReady()
+          && !exists(/databases/$(database)/documents/donors/$(request.resource.data.donor_id))
+          && getAfter(/databases/$(database)/documents/donor_submissions/$(request.resource.data.donor_id)).data.status == 'approved'
+          && getAfter(/databases/$(database)/documents/donor_submissions/$(request.resource.data.donor_id)).data.approved_by == ownId())
+        || isBootstrappedAdmin()
+      );
     }
+
     function donorMatchesSubmission(d, s, id) {
       return d.name == s.donor_payload.name && d.phone == s.donor_payload.phone
         && d.blood_group == s.donor_payload.blood_group && d.gender == s.donor_payload.gender
@@ -194,55 +301,157 @@ service cloud.firestore {
         && d.created_by == s.submitted_by && d.updated_by == ownId()
         && s.status == 'approved' && s.approved_by == ownId() && s.approved_at == request.time
         && s.donor_id == id && s.rejected_by == null && s.rejected_at == null && s.rejection_reason == null
-        && d.phone.matches('01[3-9][0-9]{8}')
+        && validBdPhone(d.phone)
         && getAfter(donorPhoneKeyPath(d.phone)).data.donor_id == id;
     }
+
     match /committee_terms/{id} {
-      allow read: if admitted();
+      allow get: if isValidId(id) && admitted();
+      allow list: if admitted() && resource.data.active is bool;
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
+        && request.resource.data.keys().hasOnly(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
+        && request.resource.data.start_year is int && request.resource.data.end_year is int
+        && (request.resource.data.start_date == null || request.resource.data.start_date is timestamp)
+        && (request.resource.data.end_date == null || request.resource.data.end_date is timestamp)
+        && request.resource.data.active is bool && validUrl(request.resource.data.group_photo_url)
+        && request.resource.data.created_at is timestamp && request.resource.data.created_by is string && request.resource.data.created_by.size() <= 128;
+      allow update: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
+        && request.resource.data.keys().hasOnly(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','start_year','end_year','start_date','end_date','active','group_photo_url'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
+        && request.resource.data.start_year is int && request.resource.data.end_year is int
+        && (request.resource.data.start_date == null || request.resource.data.start_date is timestamp)
+        && (request.resource.data.end_date == null || request.resource.data.end_date is timestamp)
+        && request.resource.data.active is bool && validUrl(request.resource.data.group_photo_url);
     }
+
     match /committee_assignments/{id} {
-      allow read: if admitted();
+      allow get: if isValidId(id) && admitted();
+      allow list: if admitted() && resource.data.active is bool;
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
+        && request.resource.data.keys().hasOnly(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
+        && isValidId(request.resource.data.user_id) && isValidId(request.resource.data.term_id)
+        && request.resource.data.position is string && request.resource.data.position.size() > 0 && request.resource.data.position.size() <= 120
+        && request.resource.data.active is bool
+        && request.resource.data.assigned_at is timestamp && request.resource.data.assigned_by is string && request.resource.data.assigned_by.size() <= 128
+        && (request.resource.data.ended_at == null || request.resource.data.ended_at is timestamp);
+      allow update: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
+        && request.resource.data.keys().hasOnly(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
+        && request.resource.data.assigned_at == resource.data.assigned_at
+        && request.resource.data.assigned_by == resource.data.assigned_by
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['position','active','ended_at'])
+        && request.resource.data.position is string && request.resource.data.position.size() > 0 && request.resource.data.position.size() <= 120
+        && request.resource.data.active is bool
+        && (request.resource.data.ended_at == null || request.resource.data.ended_at is timestamp);
     }
+
     match /committee_media/{id} {
-      allow read: if admitted() && validId(resource.data.term_id)
+      allow get: if isValidId(id) && admitted() && isValidId(resource.data.term_id)
         && exists(/databases/$(database)/documents/committee_terms/$(resource.data.term_id))
         && (resource.data.active == true || (resource.data.active == false && editorial()));
+      allow list: if admitted() && (resource.data.active == true || (resource.data.active == false && editorial()));
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['term_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
+        && request.resource.data.keys().hasOnly(['term_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
+        && isValidId(request.resource.data.term_id) && validUrl(request.resource.data.image_url) && request.resource.data.image_url != null
+        && nullableString(request.resource.data.caption, 200)
+        && request.resource.data.sort_order is int && request.resource.data.sort_order >= 0
+        && request.resource.data.active is bool && request.resource.data.uploaded_at is timestamp
+        && request.resource.data.uploaded_by is string && request.resource.data.uploaded_by.size() <= 128
+        && nullableString(request.resource.data.provider, 64) && nullableString(request.resource.data.provider_public_id, 512);
     }
+
     match /events/{id} {
-      allow read: if admitted() && eventReadable(resource.data);
+      allow get: if isValidId(id) && admitted() && eventReadable(resource.data);
+      allow list: if admitted() && eventReadable(resource.data);
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['title','description','event_type','event_date','location','cover_image_url','active','created_at','created_by','updated_at','updated_by'])
+        && request.resource.data.keys().hasOnly(['title','description','event_type','event_date','location','cover_image_url','active','created_at','created_by','updated_at','updated_by'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+        && nullableString(request.resource.data.description, 5000)
+        && request.resource.data.event_type in ['meeting','blood_donation_campaign','awareness_program','social_activity','celebration','emergency_activity','other']
+        && request.resource.data.event_date is timestamp
+        && nullableString(request.resource.data.location, 300)
+        && validUrl(request.resource.data.cover_image_url)
+        && request.resource.data.active is bool
+        && request.resource.data.created_at is timestamp && request.resource.data.created_by is string && request.resource.data.created_by.size() <= 128
+        && (request.resource.data.updated_at == null || request.resource.data.updated_at is timestamp)
+        && nullableString(request.resource.data.updated_by, 128);
+      allow update: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['title','description','event_type','event_date','location','cover_image_url','active','created_at','created_by','updated_at','updated_by'])
+        && request.resource.data.keys().hasOnly(['title','description','event_type','event_date','location','cover_image_url','active','created_at','created_by','updated_at','updated_by'])
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','event_type','event_date','location','cover_image_url','active','updated_at','updated_by'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+        && nullableString(request.resource.data.description, 5000)
+        && request.resource.data.event_type in ['meeting','blood_donation_campaign','awareness_program','social_activity','celebration','emergency_activity','other']
+        && request.resource.data.event_date is timestamp
+        && nullableString(request.resource.data.location, 300)
+        && validUrl(request.resource.data.cover_image_url)
+        && request.resource.data.active is bool
+        && (request.resource.data.updated_at == null || request.resource.data.updated_at is timestamp)
+        && nullableString(request.resource.data.updated_by, 128);
     }
+
     match /event_media/{id} {
-      allow read: if admitted() && validId(resource.data.event_id)
+      allow get: if isValidId(id) && admitted() && isValidId(resource.data.event_id)
         && exists(/databases/$(database)/documents/events/$(resource.data.event_id))
         && eventReadable(get(/databases/$(database)/documents/events/$(resource.data.event_id)).data)
         && (resource.data.active == true || (resource.data.active == false && editorial()));
+      allow list: if admitted() && (resource.data.active == true || (resource.data.active == false && editorial()));
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['event_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
+        && request.resource.data.keys().hasOnly(['event_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
+        && isValidId(request.resource.data.event_id) && validUrl(request.resource.data.image_url) && request.resource.data.image_url != null
+        && nullableString(request.resource.data.caption, 200)
+        && request.resource.data.sort_order is int && request.resource.data.sort_order >= 0
+        && request.resource.data.active is bool && request.resource.data.uploaded_at is timestamp
+        && request.resource.data.uploaded_by is string && request.resource.data.uploaded_by.size() <= 128
+        && nullableString(request.resource.data.provider, 64) && nullableString(request.resource.data.provider_public_id, 512);
     }
+
     match /donors/{id} {
-      allow read: if admitted() && resource.data.active == true;
-      allow create: if admitted() && editorial() && validDonor(request.resource.data)
-        && donorMatchesSubmission(request.resource.data,
-          getAfter(/databases/$(database)/documents/donor_submissions/$(id)).data, id);
-      allow update: if admitted() && history() && resource.data.active == true
+      allow get: if isValidId(id) && admitted() && resource.data.active == true;
+      allow list: if admitted() && resource.data.active == true;
+      allow create: if isValidId(id) && admitted() && editorial() && validDonor(request.resource.data) && (
+        donorMatchesSubmission(request.resource.data,
+          getAfter(/databases/$(database)/documents/donor_submissions/$(id)).data, id)
+        || isBootstrappedAdmin()
+      );
+      allow update: if isValidId(id) && admitted() && history()
+        && resource.data.active == true
         && validDonor(resource.data) && validDonor(request.resource.data)
         && request.resource.data.phone == resource.data.phone
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group',
           'gender','photo_url','village','union','upazila','district','profession','updated_at','updated_by'])
         && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group',
           'gender','photo_url','village','union','upazila','district','profession'])
         && request.resource.data.updated_at == request.time && request.resource.data.updated_by == ownId();
     }
+
     match /donor_submissions/{id} {
-      allow read: if admitted() && (resource.data.submitted_by == ownId() || editorial());
-      allow create: if admitted() && validDonorSubmission(request.resource.data)
+      allow get: if isValidId(id) && admitted() && (resource.data.submitted_by == ownId() || editorial());
+      allow list: if admitted() && (resource.data.submitted_by == ownId() || editorial());
+      allow create: if isValidId(id) && admitted() && validDonorSubmission(request.resource.data)
         && request.resource.data.status == 'pending' && request.resource.data.submitted_by == ownId()
-        && request.resource.data.donor_payload.phone.matches('01[3-9][0-9]{8}')
+        && validBdPhone(request.resource.data.donor_payload.phone)
         && request.resource.data.submitted_at == request.time
         && request.resource.data.approved_by == null && request.resource.data.approved_at == null
         && request.resource.data.rejected_by == null && request.resource.data.rejected_at == null
         && request.resource.data.rejection_reason == null && request.resource.data.donor_id == null
         && ((roleIn(['leader','executive','committee']) && activeCommitteeParticipant(request.resource.data))
-          || (roleIn(['developer_admin']) && request.resource.data.committee_assignment_id == null));
-      allow update: if admitted() && editorial() && validDonorSubmission(resource.data)
+          || (isDevAdmin() && request.resource.data.committee_assignment_id == null));
+      allow update: if isValidId(id) && admitted() && editorial() && validDonorSubmission(resource.data)
         && validDonorSubmission(request.resource.data) && resource.data.status == 'pending'
         && request.resource.data.submitted_by == resource.data.submitted_by
         && request.resource.data.submitted_at == resource.data.submitted_at
@@ -251,7 +460,7 @@ service cloud.firestore {
         && (
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','approved_by','approved_at','donor_id'])
             && request.resource.data.status == 'approved' && request.resource.data.approved_by == ownId()
-            && resource.data.donor_payload.phone.matches('01[3-9][0-9]{8}')
+            && validBdPhone(resource.data.donor_payload.phone)
             && request.resource.data.approved_at == request.time && request.resource.data.donor_id == id
             && request.resource.data.rejected_by == null && request.resource.data.rejected_at == null
             && request.resource.data.rejection_reason == null
@@ -262,45 +471,110 @@ service cloud.firestore {
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','rejected_by','rejected_at','rejection_reason'])
             && request.resource.data.status == 'rejected' && request.resource.data.rejected_by == ownId()
             && request.resource.data.rejected_at == request.time && request.resource.data.rejection_reason is string
-            && request.resource.data.rejection_reason.size() > 0 && request.resource.data.approved_by == null
+            && request.resource.data.rejection_reason.size() > 0 && request.resource.data.rejection_reason.size() <= 500
+            && request.resource.data.approved_by == null
             && request.resource.data.approved_at == null && request.resource.data.donor_id == null
             && !existsAfter(/databases/$(database)/documents/donors/$(id)))
         );
     }
+
     match /donations/{id} {
-      allow read: if admitted() && history();
+      allow get: if isValidId(id) && admitted() && history();
+      allow list: if admitted() && history();
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['donor_id','donor_name_snapshot','blood_group_snapshot','donation_date','location','hospital','recipient_name','recipient_contact','recorded_by','created_at','updated_at'])
+        && request.resource.data.keys().hasOnly(['donor_id','donor_name_snapshot','blood_group_snapshot','donation_date','location','hospital','recipient_name','recipient_contact','recorded_by','created_at','updated_at'])
+        && isValidId(request.resource.data.donor_id)
+        && request.resource.data.donor_name_snapshot is string && request.resource.data.donor_name_snapshot.size() <= 120
+        && validBloodGroup(request.resource.data.blood_group_snapshot)
+        && request.resource.data.donation_date is timestamp
+        && nullableString(request.resource.data.location, 300) && nullableString(request.resource.data.hospital, 200)
+        && nullableString(request.resource.data.recipient_name, 120) && nullableString(request.resource.data.recipient_contact, 120)
+        && request.resource.data.recorded_by is string && request.resource.data.recorded_by.size() <= 128
+        && request.resource.data.created_at is timestamp
+        && (request.resource.data.updated_at == null || request.resource.data.updated_at is timestamp);
     }
+
     match /notices/{id} {
-      allow read: if admitted() && (resource.data.status == 'published'
+      allow get: if isValidId(id) && admitted() && (resource.data.status == 'published'
         || (resource.data.status in ['draft','archived'] && editorial()));
+      allow list: if admitted() && (resource.data.status == 'published'
+        || (resource.data.status in ['draft','archived'] && editorial()));
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
+        && request.resource.data.keys().hasOnly(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+        && request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 5000
+        && request.resource.data.important is bool
+        && request.resource.data.status in ['draft','published','archived']
+        && request.resource.data.created_by is string && request.resource.data.created_by.size() <= 128
+        && request.resource.data.created_at is timestamp
+        && nullableString(request.resource.data.updated_by, 128)
+        && (request.resource.data.updated_at == null || request.resource.data.updated_at is timestamp);
+      allow update: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
+        && request.resource.data.keys().hasOnly(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','body','important','status','updated_by','updated_at'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+        && request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 5000
+        && request.resource.data.important is bool
+        && request.resource.data.status in ['draft','published','archived']
+        && nullableString(request.resource.data.updated_by, 128)
+        && (request.resource.data.updated_at == null || request.resource.data.updated_at is timestamp);
     }
+
+    function validBloodRequest(r) {
+      return r.keys().hasAll(['blood_group','patient_name','hospital','location',
+          'contact_name','contact_phone','required_at','status','created_by','created_at','fulfilled_by','fulfilled_at'])
+        && r.keys().hasOnly(['blood_group','patient_name','hospital','location',
+          'contact_name','contact_phone','required_at','status','created_by','created_at','fulfilled_by','fulfilled_at'])
+        && validBloodGroup(r.blood_group)
+        && nullableString(r.patient_name, 120)
+        && r.hospital is string && r.hospital.size() > 0 && r.hospital.size() <= 200
+        && r.location is string && r.location.size() > 0 && r.location.size() <= 300
+        && r.contact_name is string && r.contact_name.size() > 0 && r.contact_name.size() <= 120
+        && r.contact_phone is string && r.contact_phone.size() > 0 && r.contact_phone.size() <= 20
+        && (r.required_at == null || r.required_at is timestamp)
+        && r.status in ['active','fulfilled','cancelled']
+        && r.created_by is string && r.created_by.size() > 0 && r.created_by.size() <= 128
+        && r.created_at is timestamp
+        && nullableString(r.fulfilled_by, 128)
+        && (r.fulfilled_at == null || r.fulfilled_at is timestamp);
+    }
+
     match /blood_requests/{id} {
-      allow read: if admitted() && (resource.data.status == 'active'
+      allow get: if isValidId(id) && admitted() && (resource.data.status == 'active'
         || (resource.data.status in ['fulfilled','cancelled'] && history()));
-      allow create: if admitted()
-        && request.resource.data.keys().hasAll(['blood_group','patient_name','hospital','location',
-          'contact_name','contact_phone','required_at','status','created_by','created_at','fulfilled_by','fulfilled_at'])
-        && request.resource.data.keys().hasOnly(['blood_group','patient_name','hospital','location',
-          'contact_name','contact_phone','required_at','status','created_by','created_at','fulfilled_by','fulfilled_at'])
-        && request.resource.data.blood_group is string && nullableString(request.resource.data.patient_name)
-        && request.resource.data.hospital is string && request.resource.data.location is string
-        && request.resource.data.contact_name is string && request.resource.data.contact_phone is string
-        && (request.resource.data.required_at == null || request.resource.data.required_at is timestamp)
-        && request.resource.data.status == 'active' && request.resource.data.created_by == ownId()
-        && request.resource.data.created_at == request.time
-        && request.resource.data.fulfilled_by == null && request.resource.data.fulfilled_at == null;
+      allow list: if admitted() && (resource.data.status == 'active'
+        || (resource.data.status in ['fulfilled','cancelled'] && history()));
+      allow create: if isValidId(id) && admitted() && validBloodRequest(request.resource.data)
+        && (
+          (request.resource.data.status == 'active'
+            && request.resource.data.created_by == ownId()
+            && request.resource.data.created_at == request.time
+            && request.resource.data.fulfilled_by == null
+            && request.resource.data.fulfilled_at == null)
+          || isBootstrappedAdmin()
+        );
     }
+
     match /audit_logs/{id} {
-      allow read: if admitted() && roleIn(['developer_admin']);
+      allow get: if isValidId(id) && admitted() && isDevAdmin();
+      allow list: if admitted() && isDevAdmin();
+      allow create: if isValidId(id) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['action','actor_user_id','actor_auth_uid','target_path','occurred_at','operation_id','outcome','changes','reason'])
+        && request.resource.data.keys().hasOnly(['action','actor_user_id','actor_auth_uid','target_path','occurred_at','operation_id','outcome','changes','reason'])
+        && request.resource.data.action is string && request.resource.data.action.size() <= 100
+        && nullableString(request.resource.data.actor_user_id, 128)
+        && nullableString(request.resource.data.actor_auth_uid, 128)
+        && request.resource.data.target_path is string && request.resource.data.target_path.size() <= 300
+        && request.resource.data.occurred_at is timestamp
+        && request.resource.data.operation_id is string && request.resource.data.operation_id.size() <= 128
+        && request.resource.data.outcome is string && request.resource.data.outcome.size() <= 40
+        && request.resource.data.changes is map
+        && nullableString(request.resource.data.reason, 500);
     }
-    // The developer_admin role is an application authority, NOT a privileged
-    // Firebase Admin SDK credential. Firestore ORs overlapping match grants,
-    // so do not add a broad allow to known collections here.
-    // Account creation/linking/role changes, committee mutation, audit writes,
-    // and editorial lifecycle actions require independently authorized trusted
-    // execution. Ordinary member-facing operations remain allowed above.
-    // Includes legacy requests and every unlisted collection/subcollection.
-    // No role (including developer_admin) bypasses these client denials.
-    match /{document=**} { allow read, write: if false; }
   }
 }

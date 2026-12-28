@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Toast } from './components/Toast';
 import { AppProvider, useApp } from './context/AppContext';
 import { AddDonorView } from './views/AddDonorView';
@@ -23,7 +24,7 @@ import { RegistrationView } from './views/RegistrationView';
 import { SplashView } from './views/SplashView';
 
 const AppContent: React.FC = () => {
-  const { currentUser, route } = useApp();
+  const { currentUser, route, authReady } = useApp();
   const [showSplash, setShowSplash] = useState(true);
   const [showRegistration, setShowRegistration] = useState(false);
 
@@ -34,7 +35,7 @@ const AppContent: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, []);
 
-  if (showSplash) {
+  if (showSplash || !authReady) {
     return <SplashView />;
   }
 
@@ -46,6 +47,7 @@ const AppContent: React.FC = () => {
         ) : (
           <LoginView onOpenRegistration={() => setShowRegistration(true)} />
         )}
+        <OfflineIndicator />
         <Toast />
       </>
     );
@@ -101,6 +103,7 @@ const AppContent: React.FC = () => {
   return (
     <>
       <AppShell>{renderRoute()}</AppShell>
+      <OfflineIndicator />
       <Toast />
     </>
   );

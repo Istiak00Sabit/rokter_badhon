@@ -1,4 +1,24 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
+import {
+  isBootstrappedAdminUser,
+  loadRemoteDataset,
+  remoteAddCommitteeMedia,
+  remoteAddEventMedia,
+  remoteApproveDonorSubmission,
+  remoteCreateBloodRequest,
+  remoteRejectDonorSubmission,
+  remoteSubmitDonor,
+  remoteUpdateCommitteeGroupPhoto,
+  remoteUpdateDonor,
+  remoteUpdateEventCoverPhoto,
+  remoteUpdateHeroBanner,
+  remoteUpdateOwnProfile,
+  resolveAdmittedSession,
+  seedInitialFirestoreData,
+} from '../lib/firestoreData';
+import { sanitizeImageUrl } from '../lib/urlSecurity';
 import {
   DEMO_USERS,
   INITIAL_ASSIGNMENTS,
@@ -64,6 +84,7 @@ interface PersistedState {
   committeeMedia: CommitteeMediaModel[];
   registrationRequests: RegistrationRequestModel[];
   auditLogs: AuditLogModel[];
+  heroImageUrl: string | null;
 }
 
 function createInitialState(): PersistedState {
@@ -84,6 +105,7 @@ function createInitialState(): PersistedState {
     committeeMedia: INITIAL_COMMITTEE_MEDIA,
     registrationRequests: INITIAL_REGISTRATION_REQUESTS,
     auditLogs: INITIAL_AUDIT_LOGS,
+    heroImageUrl: null,
   };
 }
 
@@ -154,6 +176,14 @@ interface AppContextValue {
   language: LanguageCode;
   setLanguage: (lang: LanguageCode) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
+  authReady: boolean;
+  firebaseUser: FirebaseUser | null;
+  isFirebaseMode: boolean;
+  isBootstrappedAdmin: boolean;
+  isSyncingFirestore: boolean;
+  signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  seedFirestore: () => Promise<{ ok: boolean; error?: string }>;
+  refreshFromFirestore: () => Promise<void>;
   currentUser: UserModel | null;
   demoUsers: UserModel[];
   login: (identifier: string, password: string) => { ok: boolean; errorKey?: string };
@@ -184,6 +214,13 @@ interface AppContextValue {
   rejectDonorSubmission: (submissionId: string, reason: string) => { ok: boolean; messageKey: string; isError?: boolean };
   createBloodRequest: (input: BloodRequestInputForm) => { ok: boolean; messageKey: string; isError?: boolean };
   updateOwnProfile: (input: ProfileUpdateForm) => { ok: boolean; messageKey: string; isError?: boolean };
+  canManageMedia: boolean;
+  updateCommitteeGroupPhoto: (termId: string, url: string | null) => Promise<{ ok: boolean; error?: string }>;
+  addCommitteeMedia: (termId: string, url: string, caption: string | null) => Promise<{ ok: boolean; error?: string }>;
+  updateEventCoverPhoto: (eventId: string, url: string | null) => Promise<{ ok: boolean; error?: string }>;
+  addEventMedia: (eventId: string, url: string, caption: string | null) => Promise<{ ok: boolean; error?: string }>;
+  heroImageUrl: string | null;
+  updateHeroBanner: (url: string | null) => Promise<{ ok: boolean; error?: string }>;
   showToast: (message: string, variant?: 'info' | 'success' | 'error', title?: string) => void;
   toast: ToastMessage | null;
   dismissToast: () => void;
@@ -199,14 +236,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [state, setState] = useState<PersistedState>(loadState);
   const [history, setHistory] = useState<ScreenRoute[]>([{ name: 'tabs', tab: 'home' }]);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [remoteUser, setRemoteUser] = useState<UserModel | null>(null);
+  const [isFirebaseMode, setIsFirebaseMode] = useState(false);
+  const [isSyncingFirestore, setIsSyncingFirestore] = useState(false);
 
   useEffect(() => {
+    if (isFirebaseMode) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // Ignore storage quota errors in sandboxed iframes
     }
-  }, [state]);
+  }, [state, isFirebaseMode]);
 
   useEffect(() => {
     document.documentElement.lang = state.language;
@@ -225,6 +268,110 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const dismissToast = useCallback(() => setToast(null), []);
 
+  const syncRemoteData = useCallback(async (role: UserModel['accessRole']) => {
+    setIsSyncingFirestore(true);
+    try {
+      const remote = await loadRemoteDataset(role);
+      setState((prev) => ({
+        ...prev,
+        donors: remote.donors,
+        donorSubmissions: remote.donorSubmissions,
+        bloodRequests: remote.bloodRequests,
+        donations: remote.donations,
+        events: remote.events,
+        eventMedia: remote.eventMedia,
+        notices: remote.notices,
+        directory: remote.directory,
+        registrationRequests: remote.registrationRequests,
+        auditLogs: remote.auditLogs,
+        committeeTerms: remote.committeeTerms,
+        committeeAssignments: remote.committeeAssignments,
+        committeeMedia: remote.committeeMedia,
+        heroImageUrl: remote.heroImageUrl,
+      }));
+    } catch (error) {
+      console.error('Failed to load Firestore dataset:', error);
+      showToast('Failed to load live Firestore data.', 'error');
+    } finally {
+      setIsSyncingFirestore(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (!fbUser) {
+        setRemoteUser(null);
+        setIsFirebaseMode(false);
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const session = await resolveAdmittedSession(fbUser);
+        if (!session) {
+          setRemoteUser(null);
+          setIsFirebaseMode(false);
+          setAuthReady(true);
+          showToast(
+            'Signed in, but this Google account is not yet linked in auth_links.',
+            'error',
+          );
+          return;
+        }
+        setRemoteUser(session.user);
+        setIsFirebaseMode(true);
+        setHistory([{ name: 'tabs', tab: 'home' }]);
+        await syncRemoteData(session.user.accessRole);
+      } catch (error) {
+        console.error('Firebase admission error:', error);
+        setRemoteUser(null);
+        setIsFirebaseMode(false);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsubscribe;
+  }, [showToast, syncRemoteData]);
+
+  const signInWithGoogle = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Google sign-in failed.';
+      return { ok: false, error: msg };
+    }
+  }, []);
+
+  const refreshFromFirestore = useCallback(async () => {
+    if (!isFirebaseMode || !remoteUser) return;
+    await syncRemoteData(remoteUser.accessRole);
+  }, [isFirebaseMode, remoteUser, syncRemoteData]);
+
+  const isBootstrappedAdmin = useMemo(
+    () => isBootstrappedAdminUser(firebaseUser),
+    [firebaseUser],
+  );
+
+  const seedFirestore = useCallback(async () => {
+    if (!firebaseUser || !isBootstrappedAdmin) {
+      return { ok: false, error: 'Only the verified admin can seed Firestore.' };
+    }
+    try {
+      setIsSyncingFirestore(true);
+      await seedInitialFirestoreData(firebaseUser.uid);
+      if (remoteUser) {
+        await syncRemoteData(remoteUser.accessRole);
+      }
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Seeding failed.';
+      return { ok: false, error: msg };
+    } finally {
+      setIsSyncingFirestore(false);
+    }
+  }, [firebaseUser, isBootstrappedAdmin, remoteUser, syncRemoteData]);
+
   const t = useCallback(
     (key: string, params?: Record<string, string | number>) =>
       translate(state.language, key, params),
@@ -236,8 +383,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const currentUser = useMemo(
-    () => state.users.find((u) => u.id === state.currentUserId && u.active && u.loginEnabled) ?? null,
-    [state.users, state.currentUserId],
+    () =>
+      isFirebaseMode
+        ? remoteUser
+        : state.users.find((u) => u.id === state.currentUserId && u.active && u.loginEnabled) ??
+          null,
+    [isFirebaseMode, remoteUser, state.users, state.currentUserId],
   );
 
   const route = history[history.length - 1];
@@ -311,9 +462,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const logout = useCallback(() => {
+    if (firebaseUser) {
+      void signOut(auth);
+    }
+    setRemoteUser(null);
+    setIsFirebaseMode(false);
+    setState(loadState());
     setState((prev) => ({ ...prev, currentUserId: null }));
     setHistory([{ name: 'tabs', tab: 'home' }]);
-  }, []);
+  }, [firebaseUser]);
 
   const submitRegistration = useCallback(
     (input: RegistrationInputForm) => {
@@ -439,9 +596,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         donorSubmissions: [submission, ...prev.donorSubmissions],
       }));
+      if (isFirebaseMode) {
+        void remoteSubmitDonor(
+          submission.id,
+          {
+            name: payload.name,
+            phone: payload.phone,
+            bloodGroup: payload.bloodGroup,
+            gender: payload.gender,
+            village: payload.village,
+            union: payload.union,
+            profession: payload.profession,
+          },
+          submission.committeeAssignmentId,
+          submission.submittedBy,
+        ).catch(() => {
+          showToast(t('operation_failed'), 'error');
+        });
+      }
       return { ok: true, messageKey: 'donor_submitted' };
     },
-    [currentUser, state.committeeAssignments],
+    [currentUser, state.committeeAssignments, isFirebaseMode, showToast, t],
   );
 
   const updateDonor = useCallback(
@@ -490,9 +665,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev.auditLogs,
         ],
       }));
+      if (isFirebaseMode) {
+        void remoteUpdateDonor(
+          donorId,
+          {
+            name: input.name,
+            bloodGroup: input.bloodGroup,
+            gender: input.gender || null,
+            village: input.village || null,
+            union: input.union || null,
+            profession: input.profession || null,
+          },
+          currentUser.id,
+        ).catch(() => {
+          showToast(t('operation_failed'), 'error');
+        });
+      }
       return { ok: true, messageKey: 'donor_updated' };
     },
-    [currentUser, state.donors],
+    [currentUser, state.donors, isFirebaseMode, showToast, t],
   );
 
   const approveDonorSubmission = useCallback(
@@ -563,9 +754,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev.auditLogs,
         ],
       }));
+      if (isFirebaseMode) {
+        void remoteApproveDonorSubmission(submissionId, currentUser.id).catch(() => {
+          showToast(t('operation_failed'), 'error');
+        });
+      }
       return { ok: true, messageKey: 'review_saved' };
     },
-    [currentUser, state.donorSubmissions, state.donors],
+    [currentUser, state.donorSubmissions, state.donors, isFirebaseMode, showToast, t],
   );
 
   const rejectDonorSubmission = useCallback(
@@ -607,9 +803,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...prev.auditLogs,
         ],
       }));
+      if (isFirebaseMode) {
+        void remoteRejectDonorSubmission(submissionId, currentUser.id, trimmed).catch(() => {
+          showToast(t('operation_failed'), 'error');
+        });
+      }
       return { ok: true, messageKey: 'review_saved' };
     },
-    [currentUser],
+    [currentUser, isFirebaseMode, showToast, t],
   );
 
   const createBloodRequest = useCallback(
@@ -645,9 +846,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         bloodRequests: [newReq, ...prev.bloodRequests],
       }));
+      if (isFirebaseMode) {
+        void remoteCreateBloodRequest(newReq.id, {
+          bloodGroup: newReq.bloodGroup,
+          patientName: newReq.patientName,
+          hospital: newReq.hospital,
+          location: newReq.location,
+          contactName: newReq.contactName,
+          contactPhone: newReq.contactPhone,
+          requiredAt: newReq.requiredAt,
+          createdBy: currentUser.id,
+        }).catch(() => {
+          showToast(t('operation_failed'), 'error');
+        });
+      }
       return { ok: true, messageKey: 'request_created' };
     },
-    [currentUser],
+    [currentUser, isFirebaseMode, showToast, t],
   );
 
   const updateOwnProfile = useCallback(
@@ -684,9 +899,214 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : d,
         ),
       }));
+      if (isFirebaseMode && remoteUser && remoteUser.id !== firebaseUser?.uid) {
+        void remoteUpdateOwnProfile(currentUser.id, {
+          name: updatedUser.name,
+          email: updatedUser.email,
+          bloodGroup: updatedUser.bloodGroup,
+          profession: updatedUser.profession,
+          address: updatedUser.address,
+          preferredLanguage: updatedUser.preferredLanguage,
+        }).catch(() => {
+          showToast(t('profile_update_error'), 'error');
+        });
+      }
+      if (isFirebaseMode) {
+        setRemoteUser(updatedUser);
+      }
       return { ok: true, messageKey: 'profile_updated' };
     },
-    [currentUser],
+    [currentUser, isFirebaseMode, remoteUser, firebaseUser, showToast, t],
+  );
+
+  const canManageMedia = useMemo(() => {
+    if (!currentUser) return false;
+    if (isFirebaseMode) return isBootstrappedAdmin;
+    return currentUser.accessRole === 'developer_admin' || currentUser.accessRole === 'leader';
+  }, [currentUser, isFirebaseMode, isBootstrappedAdmin]);
+
+  const validateHttpsImageUrl = useCallback(
+    (raw: string | null): { valid: boolean; value: string | null; error?: string } => {
+      if (raw == null || raw.trim() === '') return { valid: true, value: null };
+      const safe = sanitizeImageUrl(raw);
+      if (!safe || !safe.startsWith('https://')) {
+        return {
+          valid: false,
+          value: null,
+          error:
+            state.language === 'bn'
+              ? 'শুধুমাত্র বৈধ https:// ছবির লিংক গ্রহণযোগ্য।'
+              : 'Only valid https:// image URLs are allowed.',
+        };
+      }
+      return { valid: true, value: safe };
+    },
+    [state.language],
+  );
+
+  const updateCommitteeGroupPhoto = useCallback(
+    async (termId: string, url: string | null) => {
+      if (!canManageMedia) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid) return { ok: false, error: checked.error };
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateCommitteeGroupPhoto(termId, checked.value);
+        }
+        setState((prev) => ({
+          ...prev,
+          committeeTerms: prev.committeeTerms.map((term) =>
+            term.id === termId ? { ...term, groupPhotoUrl: checked.value } : term,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageMedia, validateHttpsImageUrl, isFirebaseMode, t],
+  );
+
+  const addCommitteeMedia = useCallback(
+    async (termId: string, url: string, caption: string | null) => {
+      if (!canManageMedia || !currentUser) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid || !checked.value) {
+        return { ok: false, error: checked.error ?? t('invalid_input') };
+      }
+      const id = `cmedia-${Date.now()}`;
+      const sortOrder = state.committeeMedia.filter((m) => m.termId === termId).length;
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteAddCommitteeMedia(id, {
+            termId,
+            imageUrl: checked.value,
+            caption,
+            sortOrder,
+            uploadedBy: actorId,
+          });
+        }
+        setState((prev) => ({
+          ...prev,
+          committeeMedia: [
+            ...prev.committeeMedia,
+            {
+              id,
+              termId,
+              imageUrl: checked.value!,
+              caption: caption?.trim() || null,
+              sortOrder,
+              active: true,
+            },
+          ],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageMedia, currentUser, validateHttpsImageUrl, state.committeeMedia, isFirebaseMode, firebaseUser, t],
+  );
+
+  const updateEventCoverPhoto = useCallback(
+    async (eventId: string, url: string | null) => {
+      if (!canManageMedia || !currentUser) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid) return { ok: false, error: checked.error };
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateEventCoverPhoto(eventId, checked.value, actorId);
+        }
+        setState((prev) => ({
+          ...prev,
+          events: prev.events.map((ev) =>
+            ev.id === eventId ? { ...ev, coverImageUrl: checked.value } : ev,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageMedia, currentUser, validateHttpsImageUrl, isFirebaseMode, firebaseUser, t],
+  );
+
+  const addEventMedia = useCallback(
+    async (eventId: string, url: string, caption: string | null) => {
+      if (!canManageMedia || !currentUser) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid || !checked.value) {
+        return { ok: false, error: checked.error ?? t('invalid_input') };
+      }
+      const id = `emedia-${Date.now()}`;
+      const sortOrder = state.eventMedia.filter((m) => m.eventId === eventId).length;
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteAddEventMedia(id, {
+            eventId,
+            imageUrl: checked.value,
+            caption,
+            sortOrder,
+            uploadedBy: actorId,
+          });
+        }
+        setState((prev) => ({
+          ...prev,
+          eventMedia: [
+            ...prev.eventMedia,
+            {
+              id,
+              eventId,
+              imageUrl: checked.value!,
+              caption: caption?.trim() || null,
+              sortOrder,
+              active: true,
+            },
+          ],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageMedia, currentUser, validateHttpsImageUrl, state.eventMedia, isFirebaseMode, firebaseUser, t],
+  );
+
+  const updateHeroBanner = useCallback(
+    async (url: string | null) => {
+      if (!canManageMedia || !currentUser) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid) return { ok: false, error: checked.error };
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateHeroBanner(checked.value, actorId);
+        }
+        setState((prev) => ({ ...prev, heroImageUrl: checked.value }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageMedia, currentUser, validateHttpsImageUrl, isFirebaseMode, firebaseUser, t],
   );
 
   const thisMonthDonationCount = useMemo(() => {
@@ -719,6 +1139,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     language: state.language,
     setLanguage,
     t,
+    authReady,
+    firebaseUser,
+    isFirebaseMode,
+    isBootstrappedAdmin,
+    isSyncingFirestore,
+    signInWithGoogle,
+    seedFirestore,
+    refreshFromFirestore,
     currentUser,
     demoUsers: state.users,
     login,
@@ -749,6 +1177,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rejectDonorSubmission,
     createBloodRequest,
     updateOwnProfile,
+    canManageMedia,
+    updateCommitteeGroupPhoto,
+    addCommitteeMedia,
+    updateEventCoverPhoto,
+    addEventMedia,
+    heroImageUrl: state.heroImageUrl,
+    updateHeroBanner,
     showToast,
     toast,
     dismissToast,

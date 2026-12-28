@@ -16,8 +16,15 @@ const db = getFirestore();
 
 async function createAdmin() {
 
-  const phone = "01700000000";
-  const password = "Admin@12345";
+  const phone = (process.env.ADMIN_PHONE || "").trim();
+  const password = process.env.ADMIN_BOOTSTRAP_PASSWORD || "";
+
+  if (!/^01[3-9][0-9]{8}$/.test(phone)) {
+    throw new Error("Set ADMIN_PHONE to a valid 11-digit Bangladesh phone number (01XXXXXXXXX).");
+  }
+  if (password.length < 12) {
+    throw new Error("Set ADMIN_BOOTSTRAP_PASSWORD to a strong password (at least 12 characters).");
+  }
 
   // Same format as Flutter AuthIdentity
   const internalEmail = `p${phone}@auth.rokterbadhon.internal`;

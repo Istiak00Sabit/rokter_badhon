@@ -1,0 +1,371 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authoritative private application user profile and RBAC role record.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 15 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "blood_group": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "profession": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "photo_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "access_role": { "type": "string", "enum": ["developer_admin", "leader", "executive", "committee", "member"] },
+        "active": { "type": "boolean" },
+        "login_enabled": { "type": "boolean" },
+        "preferred_language": { "type": "string", "enum": ["bn", "en"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "updated_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["name", "phone", "access_role", "active", "login_enabled", "created_at", "updated_at"]
+    },
+    "UserDirectory": {
+      "title": "UserDirectory",
+      "description": "Synchronized 6-field organization directory projection without PII email/address or RBAC fields.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 15 },
+        "blood_group": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "profession": { "type": "string", "maxLength": 120 },
+        "photo_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "phone", "active"]
+    },
+    "AuthLink": {
+      "title": "AuthLink",
+      "description": "Authoritative mapping from Firebase Auth UID to internal User ID.",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["user_id", "active", "created_at", "created_by"]
+    },
+    "RegistrationRequest": {
+      "title": "RegistrationRequest",
+      "description": "Pending membership registration request keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "auth_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 15 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "blood_group": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "profession": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "union": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "village": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "requested_at": { "type": "string", "format": "date-time" },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "format": "date-time" },
+        "rejected_by": { "type": "string", "maxLength": 128 },
+        "rejected_at": { "type": "string", "format": "date-time" },
+        "linked_user_id": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["auth_uid", "name", "phone", "union", "village", "status", "requested_at"]
+    },
+    "Donor": {
+      "title": "Donor",
+      "description": "Active or archived blood donor profile.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 15 },
+        "blood_group": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "gender": { "type": "string", "enum": ["male", "female", "other"] },
+        "photo_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "village": { "type": "string", "maxLength": 120 },
+        "union": { "type": "string", "maxLength": 120 },
+        "upazila": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "profession": { "type": "string", "maxLength": 120 },
+        "linked_user_id": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "last_donated_at": { "type": "string", "format": "date-time" },
+        "total_donations": { "type": "integer" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "updated_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["name", "phone", "blood_group", "upazila", "district", "active", "total_donations", "created_at", "created_by", "updated_at", "updated_by"]
+    },
+    "DonorPhoneKey": {
+      "title": "DonorPhoneKey",
+      "description": "Uniqueness reservation key for normalized Bangladeshi donor phone numbers.",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "pattern": "^01[3-9][0-9]{8}$", "maxLength": 15 },
+        "donor_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reserved_at": { "type": "string", "format": "date-time" },
+        "reserved_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["phone", "donor_id", "reserved_at", "reserved_by"]
+    },
+    "DonorSubmission": {
+      "title": "DonorSubmission",
+      "description": "Pending, approved, or rejected donor addition submission.",
+      "type": "object",
+      "properties": {
+        "donor_payload": { "type": "object" },
+        "committee_assignment_id": { "type": "string", "maxLength": 128 },
+        "submitted_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submitted_at": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approved_by": { "type": "string", "maxLength": 128 },
+        "approved_at": { "type": "string", "format": "date-time" },
+        "rejected_by": { "type": "string", "maxLength": 128 },
+        "rejected_at": { "type": "string", "format": "date-time" },
+        "rejection_reason": { "type": "string", "maxLength": 500 },
+        "donor_id": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["donor_payload", "submitted_by", "submitted_at", "status"]
+    },
+    "BloodRequest": {
+      "title": "BloodRequest",
+      "description": "Emergency blood request visible to admitted members while active.",
+      "type": "object",
+      "properties": {
+        "blood_group": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "patient_name": { "type": "string", "maxLength": 120 },
+        "hospital": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "contact_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contact_phone": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "required_at": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["active", "fulfilled", "cancelled"] },
+        "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "fulfilled_by": { "type": "string", "maxLength": 128 },
+        "fulfilled_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blood_group", "hospital", "location", "contact_name", "contact_phone", "status", "created_by", "created_at"]
+    },
+    "Donation": {
+      "title": "Donation",
+      "description": "Recorded blood donation transaction with snapshot fields.",
+      "type": "object",
+      "properties": {
+        "donor_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "donor_name_snapshot": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "blood_group_snapshot": { "type": "string", "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
+        "donation_date": { "type": "string", "format": "date-time" },
+        "location": { "type": "string", "maxLength": 300 },
+        "hospital": { "type": "string", "maxLength": 200 },
+        "recipient_name": { "type": "string", "maxLength": 120 },
+        "recipient_contact": { "type": "string", "maxLength": 120 },
+        "recorded_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donor_id", "donor_name_snapshot", "blood_group_snapshot", "donation_date", "recorded_by", "created_at"]
+    },
+    "CommitteeTerm": {
+      "title": "CommitteeTerm",
+      "description": "Executive committee term window (e.g., 2025-2027).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "start_year": { "type": "integer" },
+        "end_year": { "type": "integer" },
+        "start_date": { "type": "string", "format": "date-time" },
+        "end_date": { "type": "string", "format": "date-time" },
+        "active": { "type": "boolean" },
+        "group_photo_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["name", "start_year", "end_year", "active", "created_at", "created_by"]
+    },
+    "CommitteeAssignment": {
+      "title": "CommitteeAssignment",
+      "description": "Member committee position assignment for a specific term.",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "term_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "assigned_at": { "type": "string", "format": "date-time" },
+        "assigned_by": { "type": "string", "maxLength": 128 },
+        "ended_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["user_id", "term_id", "position", "active", "assigned_at", "assigned_by"]
+    },
+    "CommitteeMedia": {
+      "title": "CommitteeMedia",
+      "description": "Gallery image linked to a committee term.",
+      "type": "object",
+      "properties": {
+        "term_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "image_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "caption": { "type": "string", "maxLength": 200 },
+        "sort_order": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "uploaded_at": { "type": "string", "format": "date-time" },
+        "uploaded_by": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 64 },
+        "provider_public_id": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["term_id", "image_url", "sort_order", "active", "uploaded_at", "uploaded_by"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Organization event or blood donation campaign.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "event_type": { "type": "string", "enum": ["meeting", "blood_donation_campaign", "awareness_program", "social_activity", "celebration", "emergency_activity", "other"] },
+        "event_date": { "type": "string", "format": "date-time" },
+        "location": { "type": "string", "maxLength": 300 },
+        "cover_image_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "active": { "type": "boolean" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "updated_by": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "event_type", "event_date", "active", "created_at", "created_by"]
+    },
+    "EventMedia": {
+      "title": "EventMedia",
+      "description": "Gallery image linked to an event.",
+      "type": "object",
+      "properties": {
+        "event_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "image_url": { "type": "string", "maxLength": 2048, "pattern": "^https://[^/]+.*$" },
+        "caption": { "type": "string", "maxLength": 200 },
+        "sort_order": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "uploaded_at": { "type": "string", "format": "date-time" },
+        "uploaded_by": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 64 },
+        "provider_public_id": { "type": "string", "maxLength": 512 }
+      },
+      "required": ["event_id", "image_url", "sort_order", "active", "uploaded_at", "uploaded_by"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Organization notice board entry.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "important": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "created_by": { "type": "string", "maxLength": 128 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_by": { "type": "string", "maxLength": 128 },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "important", "status", "created_by", "created_at"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit record for privileged operations.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actor_user_id": { "type": "string", "maxLength": 128 },
+        "actor_auth_uid": { "type": "string", "maxLength": 128 },
+        "target_path": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "occurred_at": { "type": "string", "format": "date-time" },
+        "operation_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "outcome": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "changes": { "type": "object" },
+        "reason": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["action", "target_path", "occurred_at", "operation_id", "outcome", "changes"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Read-gated system readiness flag for donor phone uniqueness registry.",
+      "type": "object",
+      "properties": {
+        "ready": { "type": "boolean" },
+        "schema_version": { "type": "integer" }
+      },
+      "required": ["ready", "schema_version"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user profiles and authoritative access_role."
+    },
+    "/user_directory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectory" },
+      "description": "Synchronized 6-field organization directory entries."
+    },
+    "/auth_links/{authUid}": {
+      "schema": { "$ref": "#/entities/AuthLink" },
+      "description": "Maps Firebase Auth UID to internal application User ID."
+    },
+    "/registration_requests/{authUid}": {
+      "schema": { "$ref": "#/entities/RegistrationRequest" },
+      "description": "Pending membership registration requests."
+    },
+    "/donors/{donorId}": {
+      "schema": { "$ref": "#/entities/Donor" },
+      "description": "Active and archived blood donor profiles."
+    },
+    "/donor_phone_keys/{phone}": {
+      "schema": { "$ref": "#/entities/DonorPhoneKey" },
+      "description": "Unique Bangladeshi donor phone reservation records."
+    },
+    "/donor_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/DonorSubmission" },
+      "description": "Pending and reviewed donor submissions."
+    },
+    "/blood_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/BloodRequest" },
+      "description": "Emergency blood requests."
+    },
+    "/donations/{donationId}": {
+      "schema": { "$ref": "#/entities/Donation" },
+      "description": "Recorded donation history."
+    },
+    "/committee_terms/{termId}": {
+      "schema": { "$ref": "#/entities/CommitteeTerm" },
+      "description": "Executive committee term definitions."
+    },
+    "/committee_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/CommitteeAssignment" },
+      "description": "Executive committee assignments by term."
+    },
+    "/committee_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/CommitteeMedia" },
+      "description": "Gallery media for committee terms."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Organization events and campaigns."
+    },
+    "/event_media/{mediaId}": {
+      "schema": { "$ref": "#/entities/EventMedia" },
+      "description": "Gallery media for events."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Organization notices."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable privileged operation audit logs."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "System readiness configuration flags."
+    }
+  }
+}

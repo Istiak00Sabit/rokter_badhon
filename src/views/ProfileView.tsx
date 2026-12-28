@@ -10,16 +10,35 @@ import {
   Pencil,
   LogOut,
   X,
+  Database,
+  RefreshCw,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { formatShortDate } from '../lib/dateFormatter';
 import { roleLabel } from '../lib/translations';
+import { sanitizeImageUrl } from '../lib/urlSecurity';
 
 export const ProfileView: React.FC = () => {
-  const { currentUser, t, language, setLanguage, updateOwnProfile, logout, showToast } = useApp();
+  const {
+    currentUser,
+    t,
+    language,
+    setLanguage,
+    updateOwnProfile,
+    logout,
+    showToast,
+    isFirebaseMode,
+    isBootstrappedAdmin,
+    isSyncingFirestore,
+    seedFirestore,
+    refreshFromFirestore,
+  } = useApp();
   const [editOpen, setEditOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -29,6 +48,8 @@ export const ProfileView: React.FC = () => {
   const [preferredLanguage, setPreferredLanguage] = useState('');
 
   if (!currentUser) return null;
+
+  const safeAvatar = sanitizeImageUrl(currentUser.photoUrl);
 
   const openEdit = () => {
     setName(currentUser.name);
@@ -62,40 +83,51 @@ export const ProfileView: React.FC = () => {
     <div className="flex flex-col min-h-full">
       <PageHeader title={t('profile')} />
 
-      {/* Crimson Rounded Profile Header */}
-      <div className="bg-[#E53935] text-white rounded-b-[30px] px-5 pt-4 pb-7 text-center">
-        <div className="w-[90px] h-[90px] rounded-full bg-white/20 border-2 border-white flex items-center justify-center mx-auto mb-3 text-4xl font-bold">
-          {currentUser.name.slice(0, 1)}
+      {/* Signature Crimson Profile Hero */}
+      <div className="crimson-hero-bg text-white rounded-b-[32px] px-5 pt-5 pb-8 text-center relative overflow-hidden shadow-[0_12px_28px_-14px_rgba(117,14,23,0.6)]">
+        <div className="w-[92px] h-[92px] rounded-[26px] bg-white/18 ring-2 ring-white/30 overflow-hidden flex items-center justify-center mx-auto mb-3.5 text-4xl font-extrabold shadow-[0_12px_24px_-8px_rgba(32,0,4,0.45)] animate-soft-scale">
+          {safeAvatar && !avatarFailed ? (
+            <img
+              src={safeAvatar}
+              alt={currentUser.name}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            currentUser.name.slice(0, 1)
+          )}
         </div>
-        <h2 className="text-[22px] font-bold">{currentUser.name}</h2>
-        <span className="inline-block mt-1.5 px-3 py-1 rounded-full bg-white/20 text-[13px] font-semibold">
+        <h2 className="text-[22px] sm:text-2xl font-extrabold tracking-tight">{currentUser.name}</h2>
+        <p className="mt-1 text-sm text-white/85 font-medium">
           {roleLabel(language, currentUser.accessRole)}
-        </span>
+          {currentUser.bloodGroup ? ` · ${currentUser.bloodGroup}` : ''}
+        </p>
       </div>
 
-      <main className="w-full max-w-2xl mx-auto px-4 lg:px-8 py-6 space-y-5">
+      <main className="w-full max-w-2xl mx-auto px-4 lg:px-8 py-6 space-y-5 animate-fade-up">
         <section>
           <SectionTitle title={t('personal_info')} />
-          <div className="bg-white rounded-[14px] shadow-[0_2px_8px_rgba(0,0,0,0.05)] divide-y divide-[#E53935]/10 mt-3">
+          <div className="surface-card rounded-[20px] border border-[#181314]/5 divide-y divide-[#181314]/6 mt-3">
             {currentUser.email && (
-              <InfoRow icon={<Mail className="w-5 h-5 text-[#E53935]" />} label={t('email')} value={currentUser.email} />
+              <InfoRow icon={<Mail className="w-5 h-5 text-[#C81E2B]" />} label={t('email')} value={currentUser.email} />
             )}
             <InfoRow
-              icon={<Phone className="w-5 h-5 text-[#E53935]" />}
+              icon={<Phone className="w-5 h-5 text-[#C81E2B]" />}
               label={t('phone')}
               value={currentUser.phone}
               mono
             />
             {currentUser.bloodGroup && (
               <InfoRow
-                icon={<Droplet className="w-5 h-5 text-[#E53935]" />}
+                icon={<Droplet className="w-5 h-5 text-[#C81E2B]" />}
                 label={t('blood_group')}
                 value={currentUser.bloodGroup}
               />
             )}
             {currentUser.address && (
               <InfoRow
-                icon={<MapPin className="w-5 h-5 text-[#E53935]" />}
+                icon={<MapPin className="w-5 h-5 text-[#C81E2B]" />}
                 label={t('address')}
                 value={currentUser.address}
               />
@@ -105,45 +137,98 @@ export const ProfileView: React.FC = () => {
 
         <section>
           <SectionTitle title={t('account_info')} />
-          <div className="bg-white rounded-[14px] shadow-[0_2px_8px_rgba(0,0,0,0.05)] divide-y divide-[#E53935]/10 mt-3">
+          <div className="surface-card rounded-[20px] border border-[#181314]/5 divide-y divide-[#181314]/6 mt-3">
             <InfoRow
-              icon={<BadgeCheck className="w-5 h-5 text-[#E53935]" />}
+              icon={<BadgeCheck className="w-5 h-5 text-[#C81E2B]" />}
               label={t('role')}
               value={roleLabel(language, currentUser.accessRole)}
             />
             <InfoRow
-              icon={<Calendar className="w-5 h-5 text-[#E53935]" />}
+              icon={<Calendar className="w-5 h-5 text-[#C81E2B]" />}
               label={t('joined')}
               value={formatShortDate(currentUser.createdAt, language)}
             />
             <InfoRow
-              icon={<CheckCircle2 className="w-5 h-5 text-[#E53935]" />}
+              icon={<CheckCircle2 className="w-5 h-5 text-[#C81E2B]" />}
               label={t('account_status')}
               value={currentUser.active ? t('active') : t('inactive')}
-              valueClass={currentUser.active ? 'text-[#43A047]' : 'text-[#E53935]'}
+              valueClass={currentUser.active ? 'text-[#15803D] font-semibold' : 'text-[#C81E2B] font-semibold'}
             />
           </div>
         </section>
 
         <div className="space-y-3 pt-1">
+          <PWAInstallButton />
+
+          {isFirebaseMode && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={isSyncingFirestore}
+                onClick={async () => {
+                  await refreshFromFirestore();
+                  showToast(
+                    language === 'bn' ? 'তথ্য হালনাগাদ হয়েছে।' : 'Data refreshed from Firestore.',
+                    'success',
+                  );
+                }}
+                className="h-11 rounded-xl border border-[#BDBDBD] bg-white hover:bg-[#FAFAFA] text-[#212121] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncingFirestore ? 'animate-spin' : ''}`} />
+                <span>{language === 'bn' ? 'রিফ্রেশ' : 'Refresh Data'}</span>
+              </button>
+              {isBootstrappedAdmin && (
+                <button
+                  type="button"
+                  disabled={seeding || isSyncingFirestore}
+                  onClick={async () => {
+                    setSeeding(true);
+                    const res = await seedFirestore();
+                    setSeeding(false);
+                    if (res.ok) {
+                      showToast(
+                        language === 'bn'
+                          ? 'প্রাথমিক তথ্য Firestore-এ সংরক্ষিত হয়েছে।'
+                          : 'Starter data seeded to Firestore.',
+                        'success',
+                      );
+                    } else {
+                      showToast(res.error ?? t('operation_failed'), 'error');
+                    }
+                  }}
+                  className="h-11 rounded-xl border border-[#43A047] bg-white hover:bg-[#E8F5E9] text-[#2E7D32] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  <Database className="w-4 h-4" />
+                  <span>
+                    {seeding
+                      ? t('loading')
+                      : language === 'bn'
+                        ? 'প্রাথমিক তথ্য যোগ করুন'
+                        : 'Seed Starter Data'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={openEdit}
-            className="w-full h-[52px] rounded-2xl bg-[#E53935] hover:bg-[#B71C1C] text-white font-bold text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full h-[52px] rounded-xl crimson-hero-bg hover:brightness-105 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] shadow-[0_10px_24px_-10px_rgba(143,17,27,0.65)] cursor-pointer"
           >
             <Pencil className="w-4 h-4" />
             <span>{t('edit_profile')}</span>
           </button>
 
           {/* Segmented Language Selector */}
-          <div className="grid grid-cols-2 rounded-xl border border-[#BDBDBD] bg-white overflow-hidden">
+          <div className="grid grid-cols-2 p-1 rounded-xl border border-[#181314]/10 bg-white">
             <button
               type="button"
               onClick={() => setLanguage('bn')}
-              className={`h-11 text-sm font-semibold transition-colors cursor-pointer ${
+              className={`h-10 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
                 language === 'bn'
-                  ? 'bg-[#FFCDD2] text-[#B71C1C]'
-                  : 'text-[#212121] hover:bg-[#FAFAFA]'
+                  ? 'bg-[#FDE8EA] text-[#8F111B]'
+                  : 'text-[#635B5C] hover:text-[#181314]'
               }`}
             >
               {t('bangla')}
@@ -151,10 +236,10 @@ export const ProfileView: React.FC = () => {
             <button
               type="button"
               onClick={() => setLanguage('en')}
-              className={`h-11 text-sm font-semibold transition-colors border-l border-[#BDBDBD] cursor-pointer ${
+              className={`h-10 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
                 language === 'en'
-                  ? 'bg-[#FFCDD2] text-[#B71C1C]'
-                  : 'text-[#212121] hover:bg-[#FAFAFA]'
+                  ? 'bg-[#FDE8EA] text-[#8F111B]'
+                  : 'text-[#635B5C] hover:text-[#181314]'
               }`}
             >
               {t('english')}
@@ -164,7 +249,7 @@ export const ProfileView: React.FC = () => {
           <button
             type="button"
             onClick={() => setLogoutOpen(true)}
-            className="w-full h-[52px] rounded-xl border border-[#E53935] text-[#E53935] hover:bg-[#FFCDD2]/20 font-bold text-base inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full h-[52px] rounded-xl border border-[#C81E2B]/40 bg-white text-[#C81E2B] hover:bg-[#FDE8EA]/50 font-bold text-base inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             <span>{t('logout')}</span>
@@ -251,10 +336,7 @@ export const ProfileView: React.FC = () => {
 };
 
 const SectionTitle: React.FC<{ title: string }> = ({ title }) => (
-  <div className="flex items-center gap-2">
-    <span className="w-1 h-[18px] rounded-sm bg-[#E53935]" aria-hidden="true" />
-    <h3 className="text-base font-bold text-[#212121]">{title}</h3>
-  </div>
+  <h3 className="text-base font-bold text-[#181314] tracking-tight px-1">{title}</h3>
 );
 
 const InfoRow: React.FC<{
