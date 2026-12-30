@@ -1,20 +1,44 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import { auth, googleProvider, phoneToAuthEmail } from '../firebase';
 import {
   isBootstrappedAdminUser,
   loadRemoteDataset,
   remoteAddCommitteeMedia,
   remoteAddEventMedia,
   remoteApproveDonorSubmission,
+  remoteApproveRegistrationRequest,
   remoteCreateBloodRequest,
+  remoteCreateCommitteeAssignment,
+  remoteCreateCommitteeTerm,
+  remoteCreateEvent,
+  remoteCreateNotice,
+  remoteGetOwnRegistrationRequest,
+  remoteImportOfficialCommittee2025,
+  remoteProvisionMemberLogin,
+  remoteRecordDonation,
   remoteRejectDonorSubmission,
+  remoteRejectRegistrationRequest,
   remoteSubmitDonor,
+  remoteSubmitRegistrationRequest,
+  remoteToggleCommitteeAssignment,
+  remoteUpdateBloodRequestStatus,
   remoteUpdateCommitteeGroupPhoto,
   remoteUpdateDonor,
+  remoteUpdateDonorPhoto,
+  remoteUpdateEvent,
   remoteUpdateEventCoverPhoto,
   remoteUpdateHeroBanner,
+  remoteUpdateNotice,
+  remoteUpdateOwnPhoto,
   remoteUpdateOwnProfile,
+  remoteUpdateUserAccess,
   resolveAdmittedSession,
   seedInitialFirestoreData,
 } from '../lib/firestoreData';
@@ -42,6 +66,7 @@ import {
   canViewDonationHistory,
 } from '../lib/constants';
 import { isValidDonorPhone, isValidEmail, tryNormalizePhone } from '../lib/authIdentity';
+import { validateProfileUpdate } from '../lib/profileValidation';
 import { translate } from '../lib/translations';
 import type {
   AuditLogModel,
@@ -178,19 +203,50 @@ interface AppContextValue {
   t: (key: string, params?: Record<string, string | number>) => string;
   authReady: boolean;
   firebaseUser: FirebaseUser | null;
+  unlinkedRegistration: RegistrationRequestModel | null;
+  refreshUnlinkedSession: () => Promise<boolean>;
   isFirebaseMode: boolean;
   isBootstrappedAdmin: boolean;
+  canManageAdmin: boolean;
   isSyncingFirestore: boolean;
   signInWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   seedFirestore: () => Promise<{ ok: boolean; error?: string }>;
   refreshFromFirestore: () => Promise<void>;
   currentUser: UserModel | null;
+  users: UserModel[];
   demoUsers: UserModel[];
-  login: (identifier: string, password: string) => { ok: boolean; errorKey?: string };
+  login: (
+    identifier: string,
+    password: string,
+  ) => Promise<{ ok: boolean; errorKey?: string; error?: string }>;
   loginAsUser: (userId: string) => void;
   logout: () => void;
-  submitRegistration: (input: RegistrationInputForm) => { ok: boolean; errorKey?: string; request?: RegistrationRequestModel };
+  createMemberLogin: (
+    input: {
+      existingUserId?: string | null;
+      name: string;
+      phone: string;
+      password: string;
+      email?: string | null;
+      bloodGroup?: string | null;
+      profession?: string | null;
+      accessRole: UserModel['accessRole'];
+    },
+    options?: { skipSync?: boolean },
+  ) => Promise<{ ok: boolean; error?: string; userId?: string }>;
+  submitRegistration: (
+    input: RegistrationInputForm,
+  ) => Promise<{ ok: boolean; errorKey?: string; error?: string; request?: RegistrationRequestModel }>;
   findRegistrationByPhone: (phone: string) => RegistrationRequestModel | null;
+  approveRegistration: (
+    req: RegistrationRequestModel,
+    role: UserModel['accessRole'],
+  ) => Promise<{ ok: boolean; error?: string }>;
+  rejectRegistration: (authUid: string) => Promise<{ ok: boolean; error?: string }>;
+  updateUserAccess: (
+    userId: string,
+    input: { accessRole: UserModel['accessRole']; active: boolean; loginEnabled: boolean; photoUrl?: string | null },
+  ) => Promise<{ ok: boolean; error?: string }>;
   route: ScreenRoute;
   canGoBack: boolean;
   navigate: (next: ScreenRoute) => void;
@@ -207,13 +263,60 @@ interface AppContextValue {
   registrationRequests: RegistrationRequestModel[];
   auditLogs: AuditLogModel[];
   committeeTerms: CommitteeTermModel[];
+  committeeAssignments: CommitteeAssignmentModel[];
   getCommitteeRoster: (termId: string) => CommitteeRoster | null;
   submitDonor: (input: DonorInputForm) => { ok: boolean; messageKey: string; isError?: boolean };
   updateDonor: (donorId: string, input: DonorInputForm) => { ok: boolean; messageKey: string; isError?: boolean };
+  updateDonorPhoto: (donorId: string, url: string | null) => Promise<{ ok: boolean; error?: string }>;
   approveDonorSubmission: (submissionId: string) => { ok: boolean; messageKey: string; isError?: boolean };
   rejectDonorSubmission: (submissionId: string, reason: string) => { ok: boolean; messageKey: string; isError?: boolean };
   createBloodRequest: (input: BloodRequestInputForm) => { ok: boolean; messageKey: string; isError?: boolean };
-  updateOwnProfile: (input: ProfileUpdateForm) => { ok: boolean; messageKey: string; isError?: boolean };
+  updateBloodRequestStatus: (
+    requestId: string,
+    status: 'fulfilled' | 'cancelled',
+  ) => Promise<{ ok: boolean; error?: string }>;
+  recordDonation: (input: {
+    donorId: string;
+    donationDate: string;
+    hospital: string | null;
+    location: string | null;
+    recipientName: string | null;
+    recipientContact: string | null;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  saveNotice: (
+    input: { id?: string; title: string; body: string; important: boolean; status: NoticeModel['status'] },
+  ) => Promise<{ ok: boolean; error?: string }>;
+  saveEvent: (input: {
+    id?: string;
+    title: string;
+    description: string | null;
+    eventType: EventModel['eventType'];
+    eventDate: string;
+    location: string | null;
+    coverImageUrl: string | null;
+    active: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  createCommitteeTerm: (input: {
+    name: string;
+    startYear: number;
+    endYear: number;
+    active: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  addCommitteeAssignment: (input: {
+    userId: string;
+    termId: string;
+    position: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  toggleCommitteeAssignment: (
+    assignmentId: string,
+    position: string,
+    active: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  importOfficialCommittee: () => Promise<{ ok: boolean; count?: number; error?: string }>;
+  updateOwnProfile: (
+    input: ProfileUpdateForm,
+  ) => { ok: boolean; messageKey: string; error?: string; isError?: boolean };
+  updateOwnPhoto: (url: string | null) => Promise<{ ok: boolean; error?: string }>;
   canManageMedia: boolean;
   updateCommitteeGroupPhoto: (termId: string, url: string | null) => Promise<{ ok: boolean; error?: string }>;
   addCommitteeMedia: (termId: string, url: string, caption: string | null) => Promise<{ ok: boolean; error?: string }>;
@@ -238,6 +341,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [unlinkedRegistration, setUnlinkedRegistration] =
+    useState<RegistrationRequestModel | null>(null);
   const [remoteUser, setRemoteUser] = useState<UserModel | null>(null);
   const [isFirebaseMode, setIsFirebaseMode] = useState(false);
   const [isSyncingFirestore, setIsSyncingFirestore] = useState(false);
@@ -268,40 +373,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const dismissToast = useCallback(() => setToast(null), []);
 
-  const syncRemoteData = useCallback(async (role: UserModel['accessRole']) => {
-    setIsSyncingFirestore(true);
-    try {
-      const remote = await loadRemoteDataset(role);
-      setState((prev) => ({
-        ...prev,
-        donors: remote.donors,
-        donorSubmissions: remote.donorSubmissions,
-        bloodRequests: remote.bloodRequests,
-        donations: remote.donations,
-        events: remote.events,
-        eventMedia: remote.eventMedia,
-        notices: remote.notices,
-        directory: remote.directory,
-        registrationRequests: remote.registrationRequests,
-        auditLogs: remote.auditLogs,
-        committeeTerms: remote.committeeTerms,
-        committeeAssignments: remote.committeeAssignments,
-        committeeMedia: remote.committeeMedia,
-        heroImageUrl: remote.heroImageUrl,
-      }));
-    } catch (error) {
-      console.error('Failed to load Firestore dataset:', error);
-      showToast('Failed to load live Firestore data.', 'error');
-    } finally {
-      setIsSyncingFirestore(false);
-    }
-  }, [showToast]);
+  const syncRemoteData = useCallback(
+    async (role: UserModel['accessRole'], isBootstrapped = false) => {
+      setIsSyncingFirestore(true);
+      try {
+        const remote = await loadRemoteDataset(role, isBootstrapped);
+        const hasRemoteAssignments = remote.committeeAssignments.length > 0;
+        const previewAssignments = hasRemoteAssignments
+          ? remote.committeeAssignments
+          : INITIAL_ASSIGNMENTS.filter((a) => a.termId === '2025-2027');
+        const previewTerms =
+          remote.committeeTerms.length > 0 ? remote.committeeTerms : [INITIAL_TERMS[0]];
+        let mergedDirectory = remote.directory;
+        if (!hasRemoteAssignments) {
+          const officialDir = buildInitialDirectory().filter((d) =>
+            d.id.startsWith('committee-2025-2027-'),
+          );
+          const remoteIds = new Set(remote.directory.map((d) => d.id));
+          mergedDirectory = [
+            ...remote.directory,
+            ...officialDir.filter((d) => !remoteIds.has(d.id)),
+          ];
+        }
+        setState((prev) => ({
+          ...prev,
+          users: isBootstrapped ? remote.users : prev.users,
+          donors: remote.donors,
+          donorSubmissions: remote.donorSubmissions,
+          bloodRequests: remote.bloodRequests,
+          donations: remote.donations,
+          events: remote.events,
+          eventMedia: remote.eventMedia,
+          notices: remote.notices,
+          directory: mergedDirectory,
+          registrationRequests: remote.registrationRequests,
+          auditLogs: remote.auditLogs,
+          committeeTerms: previewTerms,
+          committeeAssignments: previewAssignments,
+          committeeMedia: remote.committeeMedia,
+          heroImageUrl: remote.heroImageUrl,
+        }));
+      } catch (error) {
+        console.error('Failed to load Firestore dataset:', error);
+        showToast('Failed to load live Firestore data.', 'error');
+      } finally {
+        setIsSyncingFirestore(false);
+      }
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (!fbUser) {
         setRemoteUser(null);
+        setUnlinkedRegistration(null);
         setIsFirebaseMode(false);
         setAuthReady(true);
         return;
@@ -311,27 +438,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!session) {
           setRemoteUser(null);
           setIsFirebaseMode(false);
+          try {
+            const ownReq = await remoteGetOwnRegistrationRequest(fbUser.uid);
+            setUnlinkedRegistration(ownReq);
+          } catch {
+            setUnlinkedRegistration(null);
+          }
           setAuthReady(true);
-          showToast(
-            'Signed in, but this Google account is not yet linked in auth_links.',
-            'error',
-          );
           return;
         }
+        setUnlinkedRegistration(null);
         setRemoteUser(session.user);
         setIsFirebaseMode(true);
         setHistory([{ name: 'tabs', tab: 'home' }]);
-        await syncRemoteData(session.user.accessRole);
+        await syncRemoteData(session.user.accessRole, session.isBootstrapped);
       } catch (error) {
         console.error('Firebase admission error:', error);
         setRemoteUser(null);
+        setUnlinkedRegistration(null);
         setIsFirebaseMode(false);
       } finally {
         setAuthReady(true);
       }
     });
     return unsubscribe;
-  }, [showToast, syncRemoteData]);
+  }, [syncRemoteData]);
+
+  const refreshUnlinkedSession = useCallback(async () => {
+    if (!firebaseUser) return false;
+    try {
+      const session = await resolveAdmittedSession(firebaseUser);
+      if (session) {
+        setUnlinkedRegistration(null);
+        setRemoteUser(session.user);
+        setIsFirebaseMode(true);
+        setHistory([{ name: 'tabs', tab: 'home' }]);
+        await syncRemoteData(session.user.accessRole, session.isBootstrapped);
+        return true;
+      }
+      const ownReq = await remoteGetOwnRegistrationRequest(firebaseUser.uid);
+      setUnlinkedRegistration(ownReq);
+      return false;
+    } catch {
+      return false;
+    }
+  }, [firebaseUser, syncRemoteData]);
 
   const signInWithGoogle = useCallback(async () => {
     try {
@@ -343,15 +494,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const refreshFromFirestore = useCallback(async () => {
-    if (!isFirebaseMode || !remoteUser) return;
-    await syncRemoteData(remoteUser.accessRole);
-  }, [isFirebaseMode, remoteUser, syncRemoteData]);
-
   const isBootstrappedAdmin = useMemo(
     () => isBootstrappedAdminUser(firebaseUser),
     [firebaseUser],
   );
+
+  const refreshFromFirestore = useCallback(async () => {
+    if (!isFirebaseMode || !remoteUser) return;
+    await syncRemoteData(remoteUser.accessRole, isBootstrappedAdmin);
+  }, [isFirebaseMode, remoteUser, isBootstrappedAdmin, syncRemoteData]);
 
   const seedFirestore = useCallback(async () => {
     if (!firebaseUser || !isBootstrappedAdmin) {
@@ -361,7 +512,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsSyncingFirestore(true);
       await seedInitialFirestoreData(firebaseUser.uid);
       if (remoteUser) {
-        await syncRemoteData(remoteUser.accessRole);
+        await syncRemoteData(remoteUser.accessRole, true);
       }
       return { ok: true };
     } catch (error) {
@@ -412,7 +563,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const login = useCallback(
-    (identifier: string, password: string): { ok: boolean; errorKey?: string } => {
+    async (
+      identifier: string,
+      password: string,
+    ): Promise<{ ok: boolean; errorKey?: string; error?: string }> => {
       const trimmed = identifier.trim();
       if (!trimmed || !password) {
         return { ok: false, errorKey: 'phone_password_required' };
@@ -422,35 +576,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const normalizedPhone = tryNormalizePhone(trimmed);
-      const user = state.users.find((u) => {
-        if (normalizedPhone && u.phone === normalizedPhone) return true;
-        if (u.email && u.email.toLowerCase() === trimmed.toLowerCase()) return true;
-        return false;
-      });
+      const authEmail = normalizedPhone
+        ? phoneToAuthEmail(normalizedPhone)
+        : isValidEmail(trimmed)
+          ? trimmed.toLowerCase()
+          : null;
 
-      if (!user) {
-        const pendingReg = normalizedPhone
-          ? state.registrationRequests.find((r) => r.phone === normalizedPhone)
-          : state.registrationRequests.find(
-              (r) => r.email?.toLowerCase() === trimmed.toLowerCase(),
-            );
-        if (pendingReg?.status === 'pending') {
-          return { ok: false, errorKey: 'registration_login_pending' };
-        }
-        if (pendingReg?.status === 'rejected') {
-          return { ok: false, errorKey: 'registration_login_rejected' };
-        }
+      if (!authEmail) {
         return { ok: false, errorKey: 'auth_invalid_credential' };
       }
 
-      setState((prev) => ({
-        ...prev,
-        currentUserId: user.id,
-      }));
-      setHistory([{ name: 'tabs', tab: 'home' }]);
-      return { ok: true };
+      try {
+        await signInWithEmailAndPassword(auth, authEmail, password);
+        return { ok: true };
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/operation-not-allowed') {
+          return {
+            ok: false,
+            error:
+              state.language === 'bn'
+                ? 'Firebase Console → Authentication → Sign-in method এ গিয়ে Email/Password চালু করুন।'
+                : 'Enable Email/Password in Firebase Console → Authentication → Sign-in method first.',
+          };
+        }
+        if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/user-not-found' ||
+          code === 'auth/wrong-password'
+        ) {
+          return { ok: false, errorKey: 'auth_invalid_credential' };
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : t('auth_invalid_credential'),
+        };
+      }
     },
-    [state.users, state.registrationRequests],
+    [state.language, t],
   );
 
   const loginAsUser = useCallback((userId: string) => {
@@ -473,7 +639,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [firebaseUser]);
 
   const submitRegistration = useCallback(
-    (input: RegistrationInputForm) => {
+    async (input: RegistrationInputForm) => {
       const phone = tryNormalizePhone(input.phone);
       if (!input.name.trim() || !phone || !input.union || !input.village) {
         return { ok: false, errorKey: 'registration_invalid' };
@@ -481,11 +647,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (input.email && !isValidEmail(input.email)) {
         return { ok: false, errorKey: 'registration_invalid' };
       }
+      const authUid = firebaseUser ? firebaseUser.uid : `uid-reg-${Date.now()}`;
       const newReq: RegistrationRequestModel = {
-        authUid: `uid-reg-${Date.now()}`,
+        authUid,
         name: input.name.trim(),
         phone,
-        email: input.email?.trim() || null,
+        email: input.email?.trim() || firebaseUser?.email || null,
         bloodGroup: input.bloodGroup || null,
         profession: input.profession?.trim() || null,
         address: input.address?.trim() || null,
@@ -499,13 +666,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rejectedAt: null,
         linkedUserId: null,
       };
+      if (firebaseUser && !isFirebaseMode) {
+        try {
+          await remoteSubmitRegistrationRequest(firebaseUser.uid, {
+            name: newReq.name,
+            phone: newReq.phone,
+            email: newReq.email,
+            bloodGroup: newReq.bloodGroup,
+            profession: newReq.profession,
+            address: newReq.address,
+            union: newReq.union ?? '',
+            village: newReq.village ?? '',
+          });
+          setUnlinkedRegistration(newReq);
+          return { ok: true, request: newReq };
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Failed to submit registration.',
+          };
+        }
+      }
       setState((prev) => ({
         ...prev,
         registrationRequests: [newReq, ...prev.registrationRequests],
       }));
       return { ok: true, request: newReq };
     },
-    [],
+    [firebaseUser, isFirebaseMode],
   );
 
   const findRegistrationByPhone = useCallback(
@@ -870,21 +1058,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) {
         return { ok: false, messageKey: 'permission_denied', isError: true };
       }
-      if (!input.name.trim()) {
-        return { ok: false, messageKey: 'invalid_input', isError: true };
+      const checked = validateProfileUpdate({
+        name: input.name,
+        email: input.email,
+        bloodGroup: input.bloodGroup,
+        profession: input.profession,
+        address: input.address,
+        preferredLanguage: input.preferredLanguage ?? state.language,
+      });
+      if (!checked.ok) {
+        return {
+          ok: false,
+          messageKey: checked.errorKey,
+          error: state.language === 'bn' ? checked.messageBn : checked.messageEn,
+          isError: true,
+        };
       }
+      const clean = checked.value;
       const nowIso = new Date().toISOString();
       const updatedUser: UserModel = {
         ...currentUser,
-        name: input.name.trim(),
-        email: input.email?.trim() || null,
-        bloodGroup: input.bloodGroup?.trim() || null,
-        profession: input.profession?.trim() || null,
-        address: input.address?.trim() || null,
-        preferredLanguage: input.preferredLanguage?.trim() || currentUser.preferredLanguage,
+        name: clean.name,
+        email: clean.email,
+        bloodGroup: clean.bloodGroup,
+        profession: clean.profession,
+        address: clean.address,
+        preferredLanguage: clean.preferredLanguage,
         updatedAt: nowIso,
         updatedBy: currentUser.id,
       };
+      const syncDirectory =
+        currentUser.name !== updatedUser.name ||
+        (currentUser.bloodGroup ?? null) !== (updatedUser.bloodGroup ?? null) ||
+        (currentUser.profession ?? null) !== (updatedUser.profession ?? null);
+
       setState((prev) => ({
         ...prev,
         users: prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u)),
@@ -907,6 +1114,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           profession: updatedUser.profession,
           address: updatedUser.address,
           preferredLanguage: updatedUser.preferredLanguage,
+          syncDirectory,
         }).catch(() => {
           showToast(t('profile_update_error'), 'error');
         });
@@ -916,8 +1124,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return { ok: true, messageKey: 'profile_updated' };
     },
-    [currentUser, isFirebaseMode, remoteUser, firebaseUser, showToast, t],
+    [currentUser, isFirebaseMode, remoteUser, firebaseUser, state.language, showToast, t],
   );
+
+  const updateOwnPhoto = useCallback(
+    async (url: string | null): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        return { ok: false, error: t('permission_denied') };
+      }
+      const checked = sanitizeImageUrl(url);
+      if (url && (!checked || !checked.startsWith('https://'))) {
+        return { ok: false, error: t('invalid_image_url') };
+      }
+      const cleanUrl = checked ?? null;
+      if (cleanUrl === (currentUser.photoUrl ?? null)) {
+        return { ok: true };
+      }
+
+      if (isFirebaseMode && remoteUser && firebaseUser) {
+        if (isBootstrappedAdmin && remoteUser.id === firebaseUser.uid) {
+          // Bootstrapped admin without a linked users doc updates local preview cleanly
+          setRemoteUser({ ...remoteUser, photoUrl: cleanUrl });
+          return { ok: true };
+        }
+        try {
+          await remoteUpdateOwnPhoto(currentUser.id, cleanUrl);
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : t('operation_failed') };
+        }
+        setRemoteUser({ ...remoteUser, photoUrl: cleanUrl });
+      }
+
+      setState((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.id === currentUser.id ? { ...u, photoUrl: cleanUrl } : u)),
+        directory: prev.directory.map((d) =>
+          d.id === currentUser.id ? { ...d, photoUrl: cleanUrl } : d,
+        ),
+      }));
+      return { ok: true };
+    },
+    [currentUser, isFirebaseMode, remoteUser, firebaseUser, isBootstrappedAdmin, t],
+  );
+
+  const canManageAdmin = useMemo(() => {
+    if (!currentUser) return false;
+    if (isFirebaseMode) return isBootstrappedAdmin;
+    return currentUser.accessRole === 'developer_admin';
+  }, [currentUser, isFirebaseMode, isBootstrappedAdmin]);
 
   const canManageMedia = useMemo(() => {
     if (!currentUser) return false;
@@ -942,6 +1196,680 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { valid: true, value: safe };
     },
     [state.language],
+  );
+
+  const approveRegistration = useCallback(
+    async (req: RegistrationRequestModel, accessRole: UserModel['accessRole']) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      const nowIso = new Date().toISOString();
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const newUserId = `usr-${Date.now()}`;
+      try {
+        if (isFirebaseMode) {
+          await remoteApproveRegistrationRequest(req, accessRole, actorId, newUserId);
+        }
+        const newUser: UserModel = {
+          id: newUserId,
+          name: req.name,
+          phone: req.phone,
+          email: req.email,
+          bloodGroup: req.bloodGroup,
+          profession: req.profession,
+          address: req.address,
+          photoUrl: null,
+          accessRole,
+          active: true,
+          loginEnabled: true,
+          preferredLanguage: 'bn',
+          createdAt: nowIso,
+          createdBy: actorId,
+          updatedAt: nowIso,
+          updatedBy: actorId,
+        };
+        setState((prev) => ({
+          ...prev,
+          users: [newUser, ...prev.users],
+          directory: [
+            {
+              id: newUserId,
+              name: req.name,
+              phone: req.phone,
+              bloodGroup: req.bloodGroup,
+              profession: req.profession,
+              photoUrl: null,
+              active: true,
+            },
+            ...prev.directory,
+          ],
+          registrationRequests: prev.registrationRequests.map((r) =>
+            r.authUid === req.authUid
+              ? {
+                  ...r,
+                  status: 'approved',
+                  approvedBy: actorId,
+                  approvedAt: nowIso,
+                  linkedUserId: newUserId,
+                }
+              : r,
+          ),
+          auditLogs: [
+            {
+              id: `aud-${Date.now()}`,
+              action: 'registration.approve',
+              actorUserId: actorId,
+              actorAuthUid: actorId,
+              targetPath: `registration_requests/${req.authUid}`,
+              occurredAt: nowIso,
+              operationId: `op-${Date.now()}`,
+              outcome: 'success',
+              changes: { role: accessRole, linked_user_id: newUserId },
+              reason: `Approved and linked as ${accessRole}`,
+            },
+            ...prev.auditLogs,
+          ],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
+  );
+
+  const rejectRegistration = useCallback(
+    async (authUid: string) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      const nowIso = new Date().toISOString();
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteRejectRegistrationRequest(authUid, actorId);
+        }
+        setState((prev) => ({
+          ...prev,
+          registrationRequests: prev.registrationRequests.map((r) =>
+            r.authUid === authUid
+              ? { ...r, status: 'rejected', rejectedBy: actorId, rejectedAt: nowIso }
+              : r,
+          ),
+          auditLogs: [
+            {
+              id: `aud-${Date.now()}`,
+              action: 'registration.reject',
+              actorUserId: actorId,
+              actorAuthUid: actorId,
+              targetPath: `registration_requests/${authUid}`,
+              occurredAt: nowIso,
+              operationId: `op-${Date.now()}`,
+              outcome: 'success',
+              changes: { status: 'rejected' },
+              reason: 'Rejected from registration review UI',
+            },
+            ...prev.auditLogs,
+          ],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
+  );
+
+  const createMemberLogin = useCallback(
+    async (
+      input: {
+        existingUserId?: string | null;
+        name: string;
+        phone: string;
+        password: string;
+        email?: string | null;
+        bloodGroup?: string | null;
+        profession?: string | null;
+        accessRole: UserModel['accessRole'];
+      },
+      options?: { skipSync?: boolean },
+    ): Promise<{ ok: boolean; error?: string; userId?: string }> => {
+      if (!canManageAdmin || !currentUser || !isFirebaseMode || !firebaseUser) {
+        return {
+          ok: false,
+          error:
+            state.language === 'bn'
+              ? 'লাইভ অ্যাকাউন্ট তৈরি করতে Google দিয়ে অ্যাডমিন হিসেবে সাইন ইন করুন।'
+              : 'Sign in with Google as admin to create live accounts.',
+        };
+      }
+      const normalized = tryNormalizePhone(input.phone);
+      if (!normalized) {
+        return {
+          ok: false,
+          error:
+            state.language === 'bn'
+              ? 'সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন 017XXXXXXXX)।'
+              : 'Enter a valid 11-digit phone number (e.g. 017XXXXXXXX).',
+        };
+      }
+      if (!input.name.trim() || input.name.trim().length < 2) {
+        return {
+          ok: false,
+          error: state.language === 'bn' ? 'সঠিক নাম লিখুন।' : 'Enter a valid name.',
+        };
+      }
+      if (!input.password || input.password.length < 6) {
+        return { ok: false, error: t('password_min_length') };
+      }
+
+      try {
+        const res = await remoteProvisionMemberLogin(
+          { ...input, phone: normalized },
+          firebaseUser.uid,
+        );
+        if (!options?.skipSync) {
+          await syncRemoteData(currentUser.accessRole, isBootstrappedAdmin);
+        }
+        return { ok: true, userId: res.userId };
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/operation-not-allowed') {
+          return {
+            ok: false,
+            error:
+              state.language === 'bn'
+                ? 'Firebase Console → Authentication → Sign-in method এ গিয়ে Email/Password চালু করুন।'
+                : 'Enable Email/Password in Firebase Console → Authentication → Sign-in method first.',
+          };
+        }
+        if (code === 'auth/email-already-in-use') {
+          return {
+            ok: false,
+            error:
+              state.language === 'bn'
+                ? 'এই মোবাইল নম্বর দিয়ে ইতোমধ্যেই একটি লগইন অ্যাকাউন্ট তৈরি করা আছে।'
+                : 'A login account already exists for this phone number.',
+          };
+        }
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, isBootstrappedAdmin, state.language, syncRemoteData, t],
+  );
+
+  const updateUserAccess = useCallback(
+    async (
+      userId: string,
+      input: {
+        accessRole: UserModel['accessRole'];
+        active: boolean;
+        loginEnabled: boolean;
+        photoUrl?: string | null;
+      },
+    ) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      let checkedPhoto: string | null | undefined = undefined;
+      if (input.photoUrl !== undefined) {
+        const check = validateHttpsImageUrl(input.photoUrl);
+        if (!check.valid) return { ok: false, error: check.error };
+        checkedPhoto = check.value;
+      }
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateUserAccess(
+            userId,
+            { ...input, photoUrl: checkedPhoto },
+            actorId,
+          );
+        }
+        setState((prev) => ({
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === userId
+              ? {
+                  ...u,
+                  accessRole: input.accessRole,
+                  active: input.active,
+                  loginEnabled: input.loginEnabled,
+                  photoUrl: checkedPhoto !== undefined ? checkedPhoto : u.photoUrl,
+                  updatedAt: nowIso,
+                  updatedBy: actorId,
+                }
+              : u,
+          ),
+          directory: prev.directory.map((d) =>
+            d.id === userId
+              ? {
+                  ...d,
+                  active: input.active,
+                  photoUrl: checkedPhoto !== undefined ? checkedPhoto : d.photoUrl,
+                }
+              : d,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, validateHttpsImageUrl, isFirebaseMode, firebaseUser, t],
+  );
+
+  const updateDonorPhoto = useCallback(
+    async (donorId: string, url: string | null) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      const checked = validateHttpsImageUrl(url);
+      if (!checked.valid) return { ok: false, error: checked.error };
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateDonorPhoto(donorId, checked.value, actorId);
+        }
+        setState((prev) => ({
+          ...prev,
+          donors: prev.donors.map((d) =>
+            d.id === donorId ? { ...d, photoUrl: checked.value } : d,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, validateHttpsImageUrl, isFirebaseMode, firebaseUser, t],
+  );
+
+  const updateBloodRequestStatus = useCallback(
+    async (requestId: string, status: 'fulfilled' | 'cancelled') => {
+      if (!currentUser || !canViewDonationHistory(currentUser.accessRole)) {
+        return { ok: false, error: t('permission_denied') };
+      }
+      const actorId = isFirebaseMode && firebaseUser && isBootstrappedAdmin
+        ? firebaseUser.uid
+        : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteUpdateBloodRequestStatus(
+            requestId,
+            status,
+            actorId,
+            isBootstrappedAdmin,
+          );
+        }
+        setState((prev) => ({
+          ...prev,
+          bloodRequests: prev.bloodRequests.map((r) =>
+            r.id === requestId
+              ? { ...r, status, fulfilledBy: actorId, fulfilledAt: nowIso }
+              : r,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [currentUser, isFirebaseMode, firebaseUser, isBootstrappedAdmin, t],
+  );
+
+  const recordDonation = useCallback(
+    async (input: {
+      donorId: string;
+      donationDate: string;
+      hospital: string | null;
+      location: string | null;
+      recipientName: string | null;
+      recipientContact: string | null;
+    }) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      const donor = state.donors.find((d) => d.id === input.donorId);
+      if (!donor) return { ok: false, error: t('invalid_input') };
+      const donationId = `don-${Date.now()}`;
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteRecordDonation(donationId, donor, input, actorId);
+        }
+        const newDonation: DonationModel = {
+          id: donationId,
+          donorId: donor.id,
+          donorNameSnapshot: donor.name,
+          bloodGroupSnapshot: donor.bloodGroup,
+          donationDate: input.donationDate,
+          location: input.location?.trim() || null,
+          hospital: input.hospital?.trim() || null,
+          recipientName: input.recipientName?.trim() || null,
+          recipientContact: input.recipientContact?.trim() || null,
+          recordedBy: actorId,
+          createdAt: nowIso,
+          updatedAt: null,
+        };
+        setState((prev) => ({
+          ...prev,
+          donations: [newDonation, ...prev.donations],
+          donors: prev.donors.map((d) =>
+            d.id === donor.id
+              ? {
+                  ...d,
+                  totalDonations: d.totalDonations + 1,
+                  lastDonatedAt: input.donationDate,
+                }
+              : d,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, state.donors, isFirebaseMode, firebaseUser, t],
+  );
+
+  const saveNotice = useCallback(
+    async (input: {
+      id?: string;
+      title: string;
+      body: string;
+      important: boolean;
+      status: NoticeModel['status'];
+    }) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      if (!input.title.trim() || !input.body.trim()) {
+        return { ok: false, error: t('invalid_input') };
+      }
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      const noticeId = input.id ?? `not-${Date.now()}`;
+      try {
+        if (isFirebaseMode) {
+          if (input.id) {
+            await remoteUpdateNotice(noticeId, input, actorId);
+          } else {
+            await remoteCreateNotice(noticeId, input, actorId);
+          }
+        }
+        setState((prev) => {
+          if (input.id) {
+            return {
+              ...prev,
+              notices: prev.notices.map((n) =>
+                n.id === input.id
+                  ? {
+                      ...n,
+                      title: input.title.trim(),
+                      body: input.body.trim(),
+                      important: input.important,
+                      status: input.status,
+                      updatedBy: actorId,
+                      updatedAt: nowIso,
+                    }
+                  : n,
+              ),
+            };
+          }
+          const created: NoticeModel = {
+            id: noticeId,
+            title: input.title.trim(),
+            body: input.body.trim(),
+            important: input.important,
+            status: input.status,
+            createdBy: actorId,
+            createdAt: nowIso,
+            updatedBy: null,
+            updatedAt: null,
+          };
+          return { ...prev, notices: [created, ...prev.notices] };
+        });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
+  );
+
+  const saveEvent = useCallback(
+    async (input: {
+      id?: string;
+      title: string;
+      description: string | null;
+      eventType: EventModel['eventType'];
+      eventDate: string;
+      location: string | null;
+      coverImageUrl: string | null;
+      active: boolean;
+    }) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      if (!input.title.trim() || !input.eventDate) {
+        return { ok: false, error: t('invalid_input') };
+      }
+      const checked = validateHttpsImageUrl(input.coverImageUrl);
+      if (!checked.valid) return { ok: false, error: checked.error };
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      const eventId = input.id ?? `evt-${Date.now()}`;
+      const payload = { ...input, coverImageUrl: checked.value };
+      try {
+        if (isFirebaseMode) {
+          if (input.id) {
+            await remoteUpdateEvent(eventId, payload, actorId);
+          } else {
+            await remoteCreateEvent(eventId, payload, actorId);
+          }
+        }
+        setState((prev) => {
+          if (input.id) {
+            return {
+              ...prev,
+              events: prev.events.map((ev) =>
+                ev.id === input.id
+                  ? {
+                      ...ev,
+                      title: payload.title.trim(),
+                      description: payload.description?.trim() || null,
+                      eventType: payload.eventType,
+                      eventDate: payload.eventDate,
+                      location: payload.location?.trim() || null,
+                      coverImageUrl: payload.coverImageUrl,
+                      active: payload.active,
+                      updatedBy: actorId,
+                      updatedAt: nowIso,
+                    }
+                  : ev,
+              ),
+            };
+          }
+          const created: EventModel = {
+            id: eventId,
+            title: payload.title.trim(),
+            description: payload.description?.trim() || null,
+            eventType: payload.eventType,
+            eventDate: payload.eventDate,
+            location: payload.location?.trim() || null,
+            coverImageUrl: payload.coverImageUrl,
+            active: payload.active,
+            createdBy: actorId,
+            createdAt: nowIso,
+            updatedBy: null,
+            updatedAt: null,
+          };
+          return { ...prev, events: [created, ...prev.events] };
+        });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, validateHttpsImageUrl, isFirebaseMode, firebaseUser, t],
+  );
+
+  const createCommitteeTerm = useCallback(
+    async (input: { name: string; startYear: number; endYear: number; active: boolean }) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      if (!input.name.trim() || !input.startYear || !input.endYear) {
+        return { ok: false, error: t('invalid_input') };
+      }
+      const termId = `${input.startYear}-${input.endYear}-${Date.now().toString().slice(-3)}`;
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteCreateCommitteeTerm(termId, input, actorId);
+        }
+        const created: CommitteeTermModel = {
+          id: termId,
+          name: input.name.trim(),
+          startYear: input.startYear,
+          endYear: input.endYear,
+          startDate: null,
+          endDate: null,
+          active: input.active,
+          groupPhotoUrl: null,
+          createdAt: nowIso,
+          createdBy: actorId,
+        };
+        setState((prev) => ({
+          ...prev,
+          committeeTerms: [created, ...prev.committeeTerms],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
+  );
+
+  const addCommitteeAssignment = useCallback(
+    async (input: { userId: string; termId: string; position: string }) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      if (!input.userId || !input.termId || !input.position.trim()) {
+        return { ok: false, error: t('invalid_input') };
+      }
+      const asgnId = `asgn-${Date.now()}`;
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteCreateCommitteeAssignment(asgnId, input, actorId);
+        }
+        const created: CommitteeAssignmentModel = {
+          id: asgnId,
+          userId: input.userId,
+          termId: input.termId,
+          position: input.position.trim(),
+          active: true,
+          assignedAt: nowIso,
+          assignedBy: actorId,
+          endedAt: null,
+        };
+        setState((prev) => ({
+          ...prev,
+          committeeAssignments: [...prev.committeeAssignments, created],
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
+  );
+
+  const importOfficialCommittee = useCallback(async () => {
+    if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+    const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+    try {
+      if (isFirebaseMode) {
+        const count = await remoteImportOfficialCommittee2025(actorId);
+        await syncRemoteData(currentUser.accessRole, isBootstrappedAdmin);
+        return { ok: true, count };
+      }
+      const officialDir = buildInitialDirectory().filter((d) =>
+        d.id.startsWith('committee-2025-2027-'),
+      );
+      setState((prev) => {
+        const nonOfficialDir = prev.directory.filter(
+          (d) => !d.id.startsWith('committee-2025-2027-'),
+        );
+        const otherAssigns = prev.committeeAssignments.filter((a) => a.termId !== '2025-2027');
+        return {
+          ...prev,
+          directory: [...nonOfficialDir, ...officialDir],
+          committeeAssignments: [
+            ...otherAssigns,
+            ...INITIAL_ASSIGNMENTS.filter((a) => a.termId === '2025-2027'),
+          ],
+        };
+      });
+      return { ok: true, count: officialDir.length };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : t('operation_failed') };
+    }
+  }, [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, isBootstrappedAdmin, syncRemoteData, t]);
+
+  const toggleCommitteeAssignment = useCallback(
+    async (assignmentId: string, position: string, active: boolean) => {
+      if (!canManageAdmin || !currentUser) return { ok: false, error: t('permission_denied') };
+      const actorId = isFirebaseMode && firebaseUser ? firebaseUser.uid : currentUser.id;
+      const nowIso = new Date().toISOString();
+      try {
+        if (isFirebaseMode) {
+          await remoteToggleCommitteeAssignment(assignmentId, position, active, actorId);
+        }
+        setState((prev) => ({
+          ...prev,
+          committeeAssignments: prev.committeeAssignments.map((a) =>
+            a.id === assignmentId
+              ? { ...a, position: position.trim(), active, endedAt: active ? null : nowIso }
+              : a,
+          ),
+        }));
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : t('operation_failed'),
+        };
+      }
+    },
+    [canManageAdmin, currentUser, isFirebaseMode, firebaseUser, t],
   );
 
   const updateCommitteeGroupPhoto = useCallback(
@@ -1141,19 +2069,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     t,
     authReady,
     firebaseUser,
+    unlinkedRegistration,
+    refreshUnlinkedSession,
     isFirebaseMode,
     isBootstrappedAdmin,
+    canManageAdmin,
     isSyncingFirestore,
     signInWithGoogle,
     seedFirestore,
     refreshFromFirestore,
     currentUser,
+    users: state.users,
     demoUsers: state.users,
     login,
     loginAsUser,
     logout,
+    createMemberLogin,
     submitRegistration,
     findRegistrationByPhone,
+    approveRegistration,
+    rejectRegistration,
+    updateUserAccess,
     route,
     canGoBack,
     navigate,
@@ -1170,13 +2106,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     registrationRequests: state.registrationRequests,
     auditLogs: state.auditLogs,
     committeeTerms: state.committeeTerms,
+    committeeAssignments: state.committeeAssignments,
     getCommitteeRoster,
     submitDonor,
     updateDonor,
+    updateDonorPhoto,
     approveDonorSubmission,
     rejectDonorSubmission,
     createBloodRequest,
+    updateBloodRequestStatus,
+    recordDonation,
+    saveNotice,
+    saveEvent,
+    createCommitteeTerm,
+    addCommitteeAssignment,
+    toggleCommitteeAssignment,
+    importOfficialCommittee,
     updateOwnProfile,
+    updateOwnPhoto,
     canManageMedia,
     updateCommitteeGroupPhoto,
     addCommitteeMedia,

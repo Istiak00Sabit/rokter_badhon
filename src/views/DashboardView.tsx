@@ -1,13 +1,8 @@
 import React, { useMemo } from 'react';
 import {
-  Droplet,
   Users,
-  Heart,
-  AlertTriangle,
   UserPlus,
   History,
-  Trophy,
-  Calendar,
   UserCheck,
   ShieldCheck,
   FileCheck2,
@@ -16,6 +11,8 @@ import {
   ArrowRight,
   Plus,
   Camera,
+  Droplet,
+  BookOpen,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
@@ -31,8 +28,15 @@ import { sanitizeImageUrl } from '../lib/urlSecurity';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { BloodDropParticles } from '../components/BloodDropParticles';
 import { ImageUrlModal } from '../components/ImageUrlModal';
+import { InteractiveTiltCard } from '../components/InteractiveTiltCard';
 import { useCountUp } from '../hooks/useCountUp';
 import heroBanner from '../assets/images/blood_hero_banner_1798487077233.jpg';
+import icon3dBloodDrop from '../assets/images/icon_3d_blood_drop_1798488550208.jpg';
+import icon3dMembers from '../assets/images/icon_3d_members_1798488551241.jpg';
+import icon3dHeartPulse from '../assets/images/icon_3d_heart_pulse_1798488551171.jpg';
+import icon3dEmergency from '../assets/images/icon_3d_emergency_1798488551294.jpg';
+import icon3dTrophy from '../assets/images/icon_3d_trophy_1798488551630.jpg';
+import icon3dCalendar from '../assets/images/icon_3d_calendar_1798488551228.jpg';
 
 export const DashboardView: React.FC = () => {
   const {
@@ -187,26 +191,32 @@ export const DashboardView: React.FC = () => {
             <StatCard
               title={t('total_donors')}
               value={formatCount(animatedDonors, language)}
-              icon={<Droplet className="w-5 h-5 text-[#C81E2B]" />}
-              iconBg="bg-[#FDE8EA]"
+              imageSrc={icon3dBloodDrop}
+              imageAlt={t('total_donors')}
+              iconBg="bg-gradient-to-br from-white via-[#FFF5F6] to-[#FDE8EA]/80"
               colorClass="text-[#C81E2B]"
+              accentGlow="hover:border-[#C81E2B]/35 hover:shadow-[0_18px_36px_-14px_rgba(200,30,43,0.28)]"
               onClick={() => navigate({ name: 'tabs', tab: 'donors' })}
             />
             <StatCard
               title={t('total_members')}
               value={formatCount(animatedMembers, language)}
-              icon={<Users className="w-5 h-5 text-[#1D4ED8]" />}
-              iconBg="bg-[#EFF6FF]"
+              imageSrc={icon3dMembers}
+              imageAlt={t('total_members')}
+              iconBg="bg-gradient-to-br from-white via-[#F5F9FF] to-[#DBEAFE]/70"
               colorClass="text-[#1D4ED8]"
+              accentGlow="hover:border-[#1D4ED8]/30 hover:shadow-[0_18px_36px_-14px_rgba(29,78,216,0.24)]"
               onClick={() => navigate({ name: 'member_directory' })}
             />
             <StatCard
               title={t('month_donations')}
               value={canHistory ? formatCount(animatedDonations, language) : '--'}
               subText={canHistory ? undefined : t('dashboard_restricted')}
-              icon={<Heart className="w-5 h-5 text-[#15803D]" />}
-              iconBg="bg-[#F0FDF4]"
+              imageSrc={icon3dHeartPulse}
+              imageAlt={t('month_donations')}
+              iconBg="bg-gradient-to-br from-white via-[#F2FDF6] to-[#DCFCE7]/80"
               colorClass="text-[#15803D]"
+              accentGlow="hover:border-[#15803D]/30 hover:shadow-[0_18px_36px_-14px_rgba(21,128,61,0.24)]"
               onClick={() => {
                 if (canHistory) {
                   showToast(
@@ -222,9 +232,11 @@ export const DashboardView: React.FC = () => {
             <StatCard
               title={t('emergency_requests')}
               value={formatCount(animatedRequests, language)}
-              icon={<AlertTriangle className="w-5 h-5 text-[#C2410C]" />}
-              iconBg="bg-[#FFF7ED]"
+              imageSrc={icon3dEmergency}
+              imageAlt={t('emergency_requests')}
+              iconBg="bg-gradient-to-br from-white via-[#FFF9F2] to-[#FFEDD5]/85"
               colorClass="text-[#C2410C]"
+              accentGlow="hover:border-[#C2410C]/35 hover:shadow-[0_18px_36px_-14px_rgba(194,65,12,0.26)]"
               onClick={() => navigate({ name: 'tabs', tab: 'requests' })}
             />
           </div>
@@ -268,13 +280,14 @@ export const DashboardView: React.FC = () => {
 
               <ActionButton
                 title={t('ranklist')}
-                icon={<Trophy className="w-5 h-5 text-[#C81E2B]" />}
+                imageSrc={icon3dTrophy}
+                imageCrop
                 onClick={() => navigate({ name: 'ranklist' })}
               />
 
               <ActionButton
                 title={t('events')}
-                icon={<Calendar className="w-5 h-5 text-[#C81E2B]" />}
+                imageSrc={icon3dCalendar}
                 onClick={() => navigate({ name: 'events' })}
               />
 
@@ -307,6 +320,12 @@ export const DashboardView: React.FC = () => {
                   onClick={() => navigate({ name: 'audit_history' })}
                 />
               )}
+
+              <ActionButton
+                title={language === 'bn' ? 'টেস্টিং ও গাইড' : 'Guide & Testing'}
+                icon={<BookOpen className="w-5 h-5 text-[#C81E2B]" />}
+                onClick={() => navigate({ name: 'user_guide', initialTab: 'testing' })}
+              />
             </div>
           </section>
 
@@ -326,26 +345,26 @@ export const DashboardView: React.FC = () => {
               </button>
             </div>
             <div className="surface-card rounded-[20px] border border-[#181314]/5 p-4 sm:p-5 flex-1 flex flex-col justify-between">
-              <div className="grid grid-cols-2 gap-x-5 gap-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 {groupDistribution.map((item) => (
                   <button
                     key={item.group}
                     type="button"
                     onClick={() => navigate({ name: 'tabs', tab: 'donors' })}
-                    className="group text-left cursor-pointer"
+                    className="group text-left rounded-xl p-2 -mx-1 hover:bg-[#FDE8EA]/55 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer"
                   >
-                    <div className="flex items-baseline justify-between gap-2 mb-1">
+                    <div className="flex items-baseline justify-between gap-2 mb-1.5">
                       <span className="text-sm font-bold text-[#181314] group-hover:text-[#C81E2B] transition-colors">
                         {item.group}
                       </span>
-                      <span className="text-xs font-mono tabular-nums text-[#635B5C]">
+                      <span className="text-xs font-mono tabular-nums text-[#635B5C] group-hover:text-[#8F111B] group-hover:font-semibold transition-colors">
                         {formatCount(item.count, language)}
                       </span>
                     </div>
-                    <div className="h-2 w-full rounded-full bg-[#F7F4F3] overflow-hidden">
+                    <div className="h-2.5 w-full rounded-full bg-[#F7F4F3] overflow-hidden ring-1 ring-inset ring-[#181314]/5">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#C81E2B] to-[#E53935] transition-all duration-500"
-                        style={{ width: `${item.count > 0 ? Math.max(12, item.pct) : 0}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-[#C81E2B] via-[#DC2626] to-[#F43F5E] transition-all duration-500 group-hover:brightness-110"
+                        style={{ width: `${item.count > 0 ? Math.max(14, item.pct) : 0}%` }}
                       />
                     </div>
                   </button>
@@ -454,9 +473,11 @@ interface StatCardProps {
   title: string;
   value: string;
   subText?: string;
-  icon: React.ReactNode;
+  imageSrc: string;
+  imageAlt: string;
   iconBg: string;
   colorClass: string;
+  accentGlow: string;
   onClick: () => void;
 }
 
@@ -464,26 +485,34 @@ const StatCard: React.FC<StatCardProps> = ({
   title,
   value,
   subText,
-  icon,
+  imageSrc,
+  imageAlt,
   iconBg,
   colorClass,
+  accentGlow,
   onClick,
 }) => (
-  <button
-    type="button"
+  <InteractiveTiltCard
+    maxTilt={8}
     onClick={onClick}
-    className="group text-left surface-card-interactive rounded-[20px] p-4 sm:p-5 border border-[#181314]/5 hover:border-[#C81E2B]/25 flex flex-col justify-between min-h-[126px] cursor-pointer"
+    className={`group text-left surface-card rounded-[22px] p-4 sm:p-5 border border-[#181314]/6 min-h-[146px] cursor-pointer ${accentGlow}`}
   >
     <div
-      className={`drop-hover-icon w-10 h-10 rounded-xl ${iconBg} flex items-center justify-center transition-transform duration-200 group-hover:scale-105`}
+      className={`drop-hover-icon w-14 h-14 rounded-2xl ${iconBg} border border-white/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_14px_-8px_rgba(24,19,20,0.16)] flex items-center justify-center p-1.5`}
     >
-      {icon}
+      <img
+        src={imageSrc}
+        alt={imageAlt}
+        className="w-full h-full object-contain mix-blend-multiply icon-3d-float group-hover:scale-112 group-hover:-translate-y-1"
+      />
     </div>
     <div className="mt-4">
-      <p className={`text-[28px] font-extrabold leading-none tracking-tight tabular-nums ${colorClass}`}>
+      <p
+        className={`text-[30px] font-extrabold leading-none tracking-tight tabular-nums ${colorClass}`}
+      >
         {value}
       </p>
-      <p className="text-xs sm:text-[13px] font-medium text-[#635B5C] mt-2 leading-snug">
+      <p className="text-xs sm:text-[13px] font-semibold text-[#635B5C] mt-2 leading-snug">
         {title}
       </p>
       {subText && (
@@ -492,25 +521,52 @@ const StatCard: React.FC<StatCardProps> = ({
         </p>
       )}
     </div>
-  </button>
+  </InteractiveTiltCard>
 );
 
 interface ActionButtonProps {
   title: string;
-  icon: React.ReactNode;
+  icon?: React.ReactNode;
+  imageSrc?: string;
+  imageCrop?: boolean;
   meta?: string;
   onClick: () => void;
 }
 
-const ActionButton: React.FC<ActionButtonProps> = ({ title, icon, meta, onClick }) => (
-  <button
-    type="button"
+const ActionButton: React.FC<ActionButtonProps> = ({
+  title,
+  icon,
+  imageSrc,
+  imageCrop = false,
+  meta,
+  onClick,
+}) => (
+  <InteractiveTiltCard
+    maxTilt={5.5}
     onClick={onClick}
-    className="group text-left surface-card-interactive rounded-[18px] p-4 border border-[#181314]/6 hover:border-[#C81E2B]/30 flex items-center gap-3 min-h-[68px] cursor-pointer"
+    innerClassName="flex items-center gap-3"
+    className="group text-left surface-card rounded-[20px] p-3.5 sm:p-4 border border-[#181314]/6 hover:border-[#C81E2B]/30 hover:shadow-[0_14px_28px_-14px_rgba(143,17,27,0.22)] min-h-[72px] cursor-pointer"
   >
-    <div className="drop-hover-icon w-10 h-10 rounded-xl bg-[#FDE8EA] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
-      {icon}
-    </div>
+    {imageSrc ? (
+      <div
+        className={`drop-hover-icon w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center border border-[#181314]/6 bg-gradient-to-br from-white to-[#FDE8EA]/55 shadow-[0_6px_12px_-8px_rgba(24,19,20,0.18)] ${
+          imageCrop ? 'overflow-hidden p-0' : 'p-1'
+        }`}
+      >
+        <img
+          src={imageSrc}
+          alt=""
+          aria-hidden="true"
+          className={`w-full h-full icon-3d-float group-hover:scale-112 group-hover:-translate-y-0.5 ${
+            imageCrop ? 'object-cover scale-115 mix-blend-multiply' : 'object-contain mix-blend-multiply'
+          }`}
+        />
+      </div>
+    ) : (
+      <div className="drop-hover-icon w-12 h-12 rounded-2xl bg-gradient-to-br from-[#FFF4F5] to-[#FDE8EA] border border-[#C81E2B]/10 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-108">
+        {icon}
+      </div>
+    )}
     <div className="flex-1 min-w-0">
       <span className="block text-[13.5px] font-bold text-[#181314] group-hover:text-[#8F111B] transition-colors leading-snug">
         {title}
@@ -521,6 +577,6 @@ const ActionButton: React.FC<ActionButtonProps> = ({ title, icon, meta, onClick 
         </span>
       )}
     </div>
-    <ChevronRight className="w-4 h-4 text-[#635B5C]/70 group-hover:text-[#C81E2B] group-hover:translate-x-0.5 transition-all shrink-0" />
-  </button>
+    <ChevronRight className="w-4 h-4 text-[#635B5C]/70 group-hover:text-[#C81E2B] group-hover:translate-x-1 transition-all shrink-0" />
+  </InteractiveTiltCard>
 );

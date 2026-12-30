@@ -14,13 +14,20 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   OperationType,
   db,
+  getSecondaryAuth,
   handleFirestoreError,
+  phoneToAuthEmail,
 } from '../firebase';
+import committeeRaw from '../data/committee_2025_2027.json';
 import {
   INITIAL_AUDIT_LOGS,
   INITIAL_BLOOD_REQUESTS,
@@ -38,6 +45,7 @@ import type {
   CommitteeMediaModel,
   CommitteeTermModel,
   DonationModel,
+  OfficialCommitteeRow,
   DonorModel,
   DonorSubmissionModel,
   EventMediaModel,
@@ -160,6 +168,7 @@ export async function resolveAdmittedSession(
 }
 
 export interface RemoteDataset {
+  users: UserModel[];
   donors: DonorModel[];
   donorSubmissions: DonorSubmissionModel[];
   bloodRequests: BloodRequestModel[];
@@ -176,13 +185,17 @@ export interface RemoteDataset {
   heroImageUrl: string | null;
 }
 
-export async function loadRemoteDataset(role: AccessRole): Promise<RemoteDataset> {
+export async function loadRemoteDataset(
+  role: AccessRole,
+  isBootstrapped = false,
+): Promise<RemoteDataset> {
   const isEditorial = role === 'developer_admin' || role === 'leader';
   const hasHistory =
     role === 'developer_admin' || role === 'leader' || role === 'executive';
   const isDevAdmin = role === 'developer_admin';
 
   const result: RemoteDataset = {
+    users: [],
     donors: [],
     donorSubmissions: [],
     bloodRequests: [],
@@ -492,14 +505,19 @@ export async function loadRemoteDataset(role: AccessRole): Promise<RemoteDataset
     }
 
     try {
-      const regSnap = await getDocs(
-        query(
-          collection(db, 'registration_requests'),
-          where('status', '==', 'pending'),
-          orderBy('requested_at', 'desc'),
-          limit(50),
-        ),
-      );
+      const regQuery = isBootstrapped
+        ? query(
+            collection(db, 'registration_requests'),
+            orderBy('requested_at', 'desc'),
+            limit(50),
+          )
+        : query(
+            collection(db, 'registration_requests'),
+            where('status', '==', 'pending'),
+            orderBy('requested_at', 'desc'),
+            limit(50),
+          );
+      const regSnap = await getDocs(regQuery);
       result.registrationRequests = regSnap.docs.map((snap) => {
         const r = snap.data();
         return {
@@ -523,6 +541,35 @@ export async function loadRemoteDataset(role: AccessRole): Promise<RemoteDataset
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'registration_requests');
+    }
+  }
+
+  if (isBootstrapped) {
+    try {
+      const usersSnap = await getDocs(query(collection(db, 'users'), limit(100)));
+      result.users = usersSnap.docs.map((snap) => {
+        const u = snap.data();
+        return {
+          id: snap.id,
+          name: String(u.name ?? ''),
+          phone: String(u.phone ?? ''),
+          email: (u.email as string | null) ?? null,
+          bloodGroup: (u.blood_group as string | null) ?? null,
+          profession: (u.profession as string | null) ?? null,
+          address: (u.address as string | null) ?? null,
+          photoUrl: (u.photo_url as string | null) ?? null,
+          accessRole: u.access_role as AccessRole,
+          active: u.active === true,
+          loginEnabled: u.login_enabled === true,
+          preferredLanguage: (u.preferred_language as string | null) ?? 'bn',
+          createdAt: toIso(u.created_at),
+          createdBy: (u.created_by as string | null) ?? null,
+          updatedAt: toIso(u.updated_at),
+          updatedBy: (u.updated_by as string | null) ?? null,
+        };
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'users');
     }
   }
 
@@ -883,6 +930,7 @@ export async function remoteUpdateOwnProfile(
     profession: string | null;
     address: string | null;
     preferredLanguage: string | null;
+    syncDirectory?: boolean;
   },
 ): Promise<void> {
   const path = `users/${userId}`;
@@ -902,10 +950,34 @@ export async function remoteUpdateOwnProfile(
       updated_at: serverTimestamp(),
       updated_by: userId,
     });
+    if (input.syncDirectory !== false) {
+      batch.update(doc(db, 'user_directory', userId), {
+        name: trimmedName,
+        blood_group: trimmedBlood,
+        profession: trimmedProfession,
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function remoteUpdateOwnPhoto(
+  userId: string,
+  photoUrl: string | null,
+): Promise<void> {
+  const path = `users/${userId}`;
+  try {
+    const cleanUrl = photoUrl ? photoUrl.trim().slice(0, 2048) : null;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', userId), {
+      photo_url: cleanUrl,
+      updated_at: serverTimestamp(),
+      updated_by: userId,
+    });
     batch.update(doc(db, 'user_directory', userId), {
-      name: trimmedName,
-      blood_group: trimmedBlood,
-      profession: trimmedProfession,
+      photo_url: cleanUrl,
     });
     await batch.commit();
   } catch (error) {
@@ -1015,5 +1087,828 @@ export async function remoteUpdateHeroBanner(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+function makeAuditDocId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+}
+
+function buildAuditEntry(params: {
+  action: string;
+  actorUid: string;
+  targetPath: string;
+  changes: Record<string, unknown>;
+  reason?: string | null;
+}) {
+  return {
+    action: params.action.slice(0, 100),
+    actor_user_id: params.actorUid.slice(0, 128),
+    actor_auth_uid: params.actorUid.slice(0, 128),
+    target_path: params.targetPath.slice(0, 300),
+    occurred_at: serverTimestamp(),
+    operation_id: `op-${Date.now()}`.slice(0, 128),
+    outcome: 'success',
+    changes: params.changes,
+    reason: clip(params.reason ?? null, MAX_STR_500),
+  };
+}
+
+export async function remoteGetOwnRegistrationRequest(
+  uid: string,
+): Promise<RegistrationRequestModel | null> {
+  try {
+    const snap = await getDoc(doc(db, 'registration_requests', uid));
+    if (!snap.exists()) return null;
+    const r = snap.data();
+    return {
+      authUid: String(r.auth_uid ?? snap.id),
+      name: String(r.name ?? ''),
+      phone: String(r.phone ?? ''),
+      email: (r.email as string | null) ?? null,
+      bloodGroup: (r.blood_group as string | null) ?? null,
+      profession: (r.profession as string | null) ?? null,
+      address: (r.address as string | null) ?? null,
+      union: (r.union as string | null) ?? null,
+      village: (r.village as string | null) ?? null,
+      status: r.status as RegistrationRequestModel['status'],
+      requestedAt: toIso(r.requested_at),
+      approvedBy: (r.approved_by as string | null) ?? null,
+      approvedAt: toNullableIso(r.approved_at),
+      rejectedBy: (r.rejected_by as string | null) ?? null,
+      rejectedAt: toNullableIso(r.rejected_at),
+      linkedUserId: (r.linked_user_id as string | null) ?? null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `registration_requests/${uid}`);
+  }
+}
+
+export async function remoteSubmitRegistrationRequest(
+  uid: string,
+  input: {
+    name: string;
+    phone: string;
+    email: string | null;
+    bloodGroup: string | null;
+    profession: string | null;
+    address: string | null;
+    union: string;
+    village: string;
+  },
+): Promise<void> {
+  const path = `registration_requests/${uid}`;
+  try {
+    await setDoc(doc(db, 'registration_requests', uid), {
+      auth_uid: uid,
+      name: input.name.trim().slice(0, MAX_STR_120),
+      phone: input.phone,
+      email: clip(input.email, 160),
+      blood_group: clip(input.bloodGroup, 5),
+      profession: clip(input.profession, MAX_STR_120),
+      address: clip(input.address, MAX_STR_300),
+      union: input.union.trim().slice(0, MAX_STR_120),
+      village: input.village.trim().slice(0, MAX_STR_120),
+      status: 'pending',
+      requested_at: serverTimestamp(),
+      approved_by: null,
+      approved_at: null,
+      rejected_by: null,
+      rejected_at: null,
+      linked_user_id: null,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function remoteApproveRegistrationRequest(
+  req: RegistrationRequestModel,
+  accessRole: AccessRole,
+  adminUid: string,
+  newUserId: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    batch.set(doc(db, 'users', newUserId), {
+      name: req.name.trim().slice(0, MAX_STR_120),
+      phone: req.phone,
+      email: clip(req.email, 160),
+      blood_group: clip(req.bloodGroup, 5),
+      profession: clip(req.profession, MAX_STR_120),
+      address: clip(req.address, MAX_STR_300),
+      photo_url: null,
+      access_role: accessRole,
+      active: true,
+      login_enabled: true,
+      preferred_language: 'bn',
+      created_at: now,
+      created_by: adminUid.slice(0, 128),
+      updated_at: now,
+      updated_by: adminUid.slice(0, 128),
+    });
+
+    batch.set(doc(db, 'user_directory', newUserId), {
+      name: req.name.trim().slice(0, MAX_STR_120),
+      phone: req.phone,
+      blood_group: clip(req.bloodGroup, 5),
+      profession: clip(req.profession, MAX_STR_120),
+      photo_url: null,
+      active: true,
+    });
+
+    batch.set(doc(db, 'auth_links', req.authUid), {
+      user_id: newUserId,
+      active: true,
+      created_at: now,
+      created_by: adminUid.slice(0, 128),
+    });
+
+    batch.update(doc(db, 'registration_requests', req.authUid), {
+      status: 'approved',
+      approved_by: adminUid.slice(0, 128),
+      approved_at: now,
+      linked_user_id: newUserId,
+    });
+
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('reg-app')),
+      buildAuditEntry({
+        action: 'registration.approve',
+        actorUid: adminUid,
+        targetPath: `registration_requests/${req.authUid}`,
+        changes: { role: accessRole, linked_user_id: newUserId },
+        reason: `Approved and linked as ${accessRole}`,
+      }),
+    );
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `registration_requests/${req.authUid}`);
+  }
+}
+
+export async function remoteRejectRegistrationRequest(
+  authUid: string,
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'registration_requests', authUid), {
+      status: 'rejected',
+      rejected_by: adminUid.slice(0, 128),
+      rejected_at: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('reg-rej')),
+      buildAuditEntry({
+        action: 'registration.reject',
+        actorUid: adminUid,
+        targetPath: `registration_requests/${authUid}`,
+        changes: { status: 'rejected' },
+        reason: 'Rejected from registration review UI',
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `registration_requests/${authUid}`);
+  }
+}
+
+export async function remoteUpdateUserAccess(
+  userId: string,
+  input: {
+    accessRole: AccessRole;
+    active: boolean;
+    loginEnabled: boolean;
+    photoUrl?: string | null;
+  },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    const userPatch: Record<string, unknown> = {
+      access_role: input.accessRole,
+      active: input.active,
+      login_enabled: input.loginEnabled,
+      updated_at: serverTimestamp(),
+      updated_by: adminUid.slice(0, 128),
+    };
+    const dirPatch: Record<string, unknown> = {
+      active: input.active,
+    };
+    if (input.photoUrl !== undefined) {
+      userPatch.photo_url = input.photoUrl ? input.photoUrl.trim().slice(0, 2048) : null;
+      dirPatch.photo_url = input.photoUrl ? input.photoUrl.trim().slice(0, 2048) : null;
+    }
+
+    batch.update(doc(db, 'users', userId), userPatch);
+    batch.update(doc(db, 'user_directory', userId), dirPatch);
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('user-role')),
+      buildAuditEntry({
+        action: 'user.access_update',
+        actorUid: adminUid,
+        targetPath: `users/${userId}`,
+        changes: {
+          access_role: input.accessRole,
+          active: input.active,
+          login_enabled: input.loginEnabled,
+        },
+        reason: 'Updated member role or account access in UI',
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${userId}`);
+  }
+}
+
+export async function remoteCreateNotice(
+  id: string,
+  input: { title: string; body: string; important: boolean; status: NoticeModel['status'] },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'notices', id), {
+      title: input.title.trim().slice(0, MAX_STR_200),
+      body: input.body.trim().slice(0, 5000),
+      important: input.important,
+      status: input.status,
+      created_by: adminUid.slice(0, 128),
+      created_at: serverTimestamp(),
+      updated_by: null,
+      updated_at: null,
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('not-create')),
+      buildAuditEntry({
+        action: 'notice.create',
+        actorUid: adminUid,
+        targetPath: `notices/${id}`,
+        changes: { status: input.status, important: input.important },
+        reason: input.title.trim().slice(0, 120),
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `notices/${id}`);
+  }
+}
+
+export async function remoteUpdateNotice(
+  id: string,
+  input: { title: string; body: string; important: boolean; status: NoticeModel['status'] },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'notices', id), {
+      title: input.title.trim().slice(0, MAX_STR_200),
+      body: input.body.trim().slice(0, 5000),
+      important: input.important,
+      status: input.status,
+      updated_by: adminUid.slice(0, 128),
+      updated_at: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('not-upd')),
+      buildAuditEntry({
+        action: 'notice.update',
+        actorUid: adminUid,
+        targetPath: `notices/${id}`,
+        changes: { status: input.status, important: input.important },
+        reason: input.title.trim().slice(0, 120),
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `notices/${id}`);
+  }
+}
+
+export async function remoteCreateEvent(
+  id: string,
+  input: {
+    title: string;
+    description: string | null;
+    eventType: EventModel['eventType'];
+    eventDate: string;
+    location: string | null;
+    coverImageUrl: string | null;
+    active: boolean;
+  },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'events', id), {
+      title: input.title.trim().slice(0, MAX_STR_200),
+      description: clip(input.description, 5000),
+      event_type: input.eventType,
+      event_date: Timestamp.fromDate(new Date(input.eventDate)),
+      location: clip(input.location, MAX_STR_300),
+      cover_image_url: input.coverImageUrl ? input.coverImageUrl.trim().slice(0, 2048) : null,
+      active: input.active,
+      created_at: serverTimestamp(),
+      created_by: adminUid.slice(0, 128),
+      updated_at: null,
+      updated_by: null,
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('evt-create')),
+      buildAuditEntry({
+        action: 'event.create',
+        actorUid: adminUid,
+        targetPath: `events/${id}`,
+        changes: { event_type: input.eventType, active: input.active },
+        reason: input.title.trim().slice(0, 120),
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `events/${id}`);
+  }
+}
+
+export async function remoteUpdateEvent(
+  id: string,
+  input: {
+    title: string;
+    description: string | null;
+    eventType: EventModel['eventType'];
+    eventDate: string;
+    location: string | null;
+    coverImageUrl: string | null;
+    active: boolean;
+  },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'events', id), {
+      title: input.title.trim().slice(0, MAX_STR_200),
+      description: clip(input.description, 5000),
+      event_type: input.eventType,
+      event_date: Timestamp.fromDate(new Date(input.eventDate)),
+      location: clip(input.location, MAX_STR_300),
+      cover_image_url: input.coverImageUrl ? input.coverImageUrl.trim().slice(0, 2048) : null,
+      active: input.active,
+      updated_at: serverTimestamp(),
+      updated_by: adminUid.slice(0, 128),
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('evt-upd')),
+      buildAuditEntry({
+        action: 'event.update',
+        actorUid: adminUid,
+        targetPath: `events/${id}`,
+        changes: { event_type: input.eventType, active: input.active },
+        reason: input.title.trim().slice(0, 120),
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `events/${id}`);
+  }
+}
+
+export async function remoteCreateCommitteeTerm(
+  id: string,
+  input: { name: string; startYear: number; endYear: number; active: boolean },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'committee_terms', id), {
+      name: input.name.trim().slice(0, MAX_STR_120),
+      start_year: Math.floor(input.startYear),
+      end_year: Math.floor(input.endYear),
+      start_date: null,
+      end_date: null,
+      active: input.active,
+      group_photo_url: null,
+      created_at: serverTimestamp(),
+      created_by: adminUid.slice(0, 128),
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('term-create')),
+      buildAuditEntry({
+        action: 'committee_term.create',
+        actorUid: adminUid,
+        targetPath: `committee_terms/${id}`,
+        changes: { start_year: input.startYear, end_year: input.endYear, active: input.active },
+        reason: input.name.trim().slice(0, 120),
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `committee_terms/${id}`);
+  }
+}
+
+export async function remoteCreateCommitteeAssignment(
+  id: string,
+  input: { userId: string; termId: string; position: string },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'committee_assignments', id), {
+      user_id: input.userId,
+      term_id: input.termId,
+      position: input.position.trim().slice(0, MAX_STR_120),
+      active: true,
+      assigned_at: serverTimestamp(),
+      assigned_by: adminUid.slice(0, 128),
+      ended_at: null,
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('asgn-create')),
+      buildAuditEntry({
+        action: 'committee_assignment.create',
+        actorUid: adminUid,
+        targetPath: `committee_assignments/${id}`,
+        changes: { user_id: input.userId, term_id: input.termId, position: input.position },
+        reason: 'Assigned committee position from UI',
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `committee_assignments/${id}`);
+  }
+}
+
+export async function remoteToggleCommitteeAssignment(
+  id: string,
+  position: string,
+  active: boolean,
+  adminUid: string,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'committee_assignments', id), {
+      position: position.trim().slice(0, MAX_STR_120),
+      active,
+      ended_at: active ? null : serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('asgn-upd')),
+      buildAuditEntry({
+        action: 'committee_assignment.update',
+        actorUid: adminUid,
+        targetPath: `committee_assignments/${id}`,
+        changes: { active, position },
+        reason: active ? 'Reactivated assignment' : 'Ended assignment',
+      }),
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `committee_assignments/${id}`);
+  }
+}
+
+export async function remoteUpdateBloodRequestStatus(
+  id: string,
+  status: 'fulfilled' | 'cancelled',
+  actorId: string,
+  writeAudit: boolean,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'blood_requests', id), {
+      status,
+      fulfilled_by: actorId.slice(0, 128),
+      fulfilled_at: serverTimestamp(),
+    });
+    if (writeAudit) {
+      batch.set(
+        doc(db, 'audit_logs', makeAuditDocId('req-stat')),
+        buildAuditEntry({
+          action: `blood_request.${status}`,
+          actorUid: actorId,
+          targetPath: `blood_requests/${id}`,
+          changes: { status },
+          reason: `Marked blood request as ${status}`,
+        }),
+      );
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `blood_requests/${id}`);
+  }
+}
+
+export async function remoteRecordDonation(
+  donationId: string,
+  donor: DonorModel,
+  input: {
+    donationDate: string;
+    hospital: string | null;
+    location: string | null;
+    recipientName: string | null;
+    recipientContact: string | null;
+  },
+  adminUid: string,
+): Promise<void> {
+  try {
+    const donationTs = Timestamp.fromDate(new Date(input.donationDate));
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'donations', donationId), {
+      donor_id: donor.id,
+      donor_name_snapshot: donor.name.slice(0, MAX_STR_120),
+      blood_group_snapshot: donor.bloodGroup,
+      donation_date: donationTs,
+      location: clip(input.location, MAX_STR_300),
+      hospital: clip(input.hospital, MAX_STR_200),
+      recipient_name: clip(input.recipientName, MAX_STR_120),
+      recipient_contact: clip(input.recipientContact, MAX_STR_120),
+      recorded_by: adminUid.slice(0, 128),
+      created_at: serverTimestamp(),
+      updated_at: null,
+    });
+
+    const latestExisting = donor.lastDonatedAt ? new Date(donor.lastDonatedAt).getTime() : 0;
+    const incomingTime = new Date(input.donationDate).getTime();
+    const shouldAdvanceDate = incomingTime >= latestExisting;
+
+    batch.update(doc(db, 'donors', donor.id), {
+      total_donations: donor.totalDonations + 1,
+      last_donated_at: shouldAdvanceDate
+        ? donationTs
+        : donor.lastDonatedAt
+          ? Timestamp.fromDate(new Date(donor.lastDonatedAt))
+          : donationTs,
+      updated_at: serverTimestamp(),
+      updated_by: adminUid.slice(0, 128),
+    });
+
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('don-rec')),
+      buildAuditEntry({
+        action: 'donation.record',
+        actorUid: adminUid,
+        targetPath: `donations/${donationId}`,
+        changes: { donor_id: donor.id, blood_group: donor.bloodGroup },
+        reason: `Recorded donation for ${donor.name}`,
+      }),
+    );
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `donations/${donationId}`);
+  }
+}
+
+export async function remoteUpdateDonorPhoto(
+  donorId: string,
+  photoUrl: string | null,
+  updatedBy: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'donors', donorId), {
+      photo_url: photoUrl ? photoUrl.trim().slice(0, 2048) : null,
+      updated_at: serverTimestamp(),
+      updated_by: updatedBy.slice(0, 128),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `donors/${donorId}`);
+  }
+}
+
+export async function remoteImportOfficialCommittee2025(adminUid: string): Promise<number> {
+  const rows = committeeRaw as OfficialCommitteeRow[];
+  const term = INITIAL_TERMS[0];
+  try {
+    const [termSnap, usersSnap, dirSnap, assignSnap] = await Promise.all([
+      getDoc(doc(db, 'committee_terms', term.id)),
+      getDocs(query(collection(db, 'users'), limit(100))),
+      getDocs(query(collection(db, 'user_directory'), limit(100))),
+      getDocs(query(collection(db, 'committee_assignments'), limit(100))),
+    ]);
+
+    const existingUsers = new Set(usersSnap.docs.map((d) => d.id));
+    const existingDirs = new Set(dirSnap.docs.map((d) => d.id));
+    const existingAssigns = new Set(assignSnap.docs.map((d) => d.id));
+
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    if (!termSnap.exists()) {
+      batch.set(doc(db, 'committee_terms', term.id), {
+        name: term.name.slice(0, MAX_STR_120),
+        start_year: term.startYear,
+        end_year: term.endYear,
+        start_date: term.startDate ? Timestamp.fromDate(new Date(term.startDate)) : null,
+        end_date: term.endDate ? Timestamp.fromDate(new Date(term.endDate)) : null,
+        active: true,
+        group_photo_url: null,
+        created_at: now,
+        created_by: adminUid.slice(0, 128),
+      });
+    } else {
+      batch.update(doc(db, 'committee_terms', term.id), {
+        name: term.name.slice(0, MAX_STR_120),
+        start_year: term.startYear,
+        end_year: term.endYear,
+        active: true,
+      });
+    }
+
+    for (const row of rows) {
+      const serial = String(row.serial).padStart(3, '0');
+      const userId = `committee-2025-2027-${serial}`;
+      const assignId = `2025-2027-${serial}`;
+
+      if (!existingUsers.has(userId)) {
+        batch.set(doc(db, 'users', userId), {
+          name: row.name.trim().slice(0, MAX_STR_120),
+          phone: row.phone,
+          email: null,
+          blood_group: row.blood_group,
+          profession: clip(row.profession, MAX_STR_120),
+          address: null,
+          photo_url: null,
+          access_role: row.access_role,
+          active: true,
+          login_enabled: true,
+          preferred_language: 'bn',
+          created_at: now,
+          created_by: adminUid.slice(0, 128),
+          updated_at: now,
+          updated_by: adminUid.slice(0, 128),
+        });
+      } else {
+        batch.update(doc(db, 'users', userId), {
+          name: row.name.trim().slice(0, MAX_STR_120),
+          blood_group: row.blood_group,
+          profession: clip(row.profession, MAX_STR_120),
+          access_role: row.access_role,
+          active: true,
+          updated_at: now,
+          updated_by: adminUid.slice(0, 128),
+        });
+      }
+
+      if (!existingDirs.has(userId)) {
+        batch.set(doc(db, 'user_directory', userId), {
+          name: row.name.trim().slice(0, MAX_STR_120),
+          phone: row.phone,
+          blood_group: row.blood_group,
+          profession: clip(row.profession, MAX_STR_120),
+          photo_url: null,
+          active: true,
+        });
+      } else {
+        batch.update(doc(db, 'user_directory', userId), {
+          name: row.name.trim().slice(0, MAX_STR_120),
+          phone: row.phone,
+          blood_group: row.blood_group,
+          profession: clip(row.profession, MAX_STR_120),
+          active: true,
+        });
+      }
+
+      if (!existingAssigns.has(assignId)) {
+        batch.set(doc(db, 'committee_assignments', assignId), {
+          user_id: userId,
+          term_id: term.id,
+          position: row.position.trim().slice(0, MAX_STR_120),
+          active: true,
+          assigned_at: now,
+          assigned_by: adminUid.slice(0, 128),
+          ended_at: null,
+        });
+      } else {
+        batch.update(doc(db, 'committee_assignments', assignId), {
+          position: row.position.trim().slice(0, MAX_STR_120),
+          active: true,
+          ended_at: null,
+        });
+      }
+    }
+
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('comm-import')),
+      buildAuditEntry({
+        action: 'committee_term.import',
+        actorUid: adminUid,
+        targetPath: `committee_terms/${term.id}`,
+        changes: { member_count: rows.length },
+        reason: 'Official 2025-2027 51-member committee verified and synced from UI',
+      }),
+    );
+
+    await batch.commit();
+    return rows.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `committee_terms/${term.id}`);
+  }
+}
+
+export interface ProvisionMemberLoginInput {
+  existingUserId?: string | null;
+  name: string;
+  phone: string;
+  password: string;
+  email?: string | null;
+  bloodGroup?: string | null;
+  profession?: string | null;
+  accessRole: AccessRole;
+}
+
+export async function remoteProvisionMemberLogin(
+  input: ProvisionMemberLoginInput,
+  adminUid: string,
+): Promise<{ userId: string; authUid: string }> {
+  const secondaryAuth = getSecondaryAuth();
+  const authEmail = phoneToAuthEmail(input.phone);
+
+  let createdUid: string;
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, authEmail, input.password);
+    createdUid = cred.user.uid;
+  } finally {
+    await firebaseSignOut(secondaryAuth).catch(() => {});
+  }
+
+  const userId =
+    input.existingUserId?.trim() ||
+    `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+  try {
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    if (!input.existingUserId) {
+      batch.set(doc(db, 'users', userId), {
+        name: input.name.trim().slice(0, MAX_STR_120),
+        phone: input.phone.trim(),
+        email: clip(input.email ?? null, 160),
+        blood_group: input.bloodGroup || null,
+        profession: clip(input.profession ?? null, MAX_STR_120),
+        address: null,
+        photo_url: null,
+        access_role: input.accessRole,
+        active: true,
+        login_enabled: true,
+        preferred_language: 'bn',
+        created_at: now,
+        created_by: adminUid.slice(0, 128),
+        updated_at: now,
+        updated_by: adminUid.slice(0, 128),
+      });
+
+      batch.set(doc(db, 'user_directory', userId), {
+        name: input.name.trim().slice(0, MAX_STR_120),
+        phone: input.phone.trim(),
+        blood_group: input.bloodGroup || null,
+        profession: clip(input.profession ?? null, MAX_STR_120),
+        photo_url: null,
+        active: true,
+      });
+    } else {
+      batch.update(doc(db, 'users', userId), {
+        access_role: input.accessRole,
+        active: true,
+        login_enabled: true,
+        updated_at: now,
+        updated_by: adminUid.slice(0, 128),
+      });
+      batch.update(doc(db, 'user_directory', userId), {
+        active: true,
+      });
+    }
+
+    batch.set(doc(db, 'auth_links', createdUid), {
+      user_id: userId,
+      active: true,
+      created_at: now,
+      created_by: adminUid.slice(0, 128),
+    });
+
+    batch.set(
+      doc(db, 'audit_logs', makeAuditDocId('user-login')),
+      buildAuditEntry({
+        action: 'user.provision_login',
+        actorUid: adminUid,
+        targetPath: `users/${userId}`,
+        changes: {
+          access_role: input.accessRole,
+          linked_existing: Boolean(input.existingUserId),
+        },
+        reason: 'Created phone + password login credential via admin UI',
+      }),
+    );
+
+    await batch.commit();
+    return { userId, authUid: createdUid };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `auth_links/${createdUid}`);
+  }
+}
+
+
 
 

@@ -238,12 +238,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 key={item.id}
                 type="button"
                 onClick={() => navigate({ name: 'tabs', tab: item.id })}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10.5px] transition-all active:scale-95 cursor-pointer ${
+                className={`mobile-nav-tab flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10.5px] transition-all active:scale-95 cursor-pointer ${
                   isSelected ? 'text-[#C81E2B] font-bold' : 'text-[#635B5C] font-medium'
                 }`}
               >
                 <span
-                  className={`px-3.5 py-1 rounded-full transition-all duration-200 ${
+                  className={`mobile-nav-pill px-3.5 py-1 rounded-full transition-all duration-200 ${
                     isSelected ? 'bg-[#FDE8EA] scale-105' : ''
                   }`}
                 >

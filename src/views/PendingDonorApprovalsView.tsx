@@ -21,6 +21,7 @@ import type { DonorSubmissionModel } from '../types/models';
 export const PendingDonorApprovalsView: React.FC = () => {
   const {
     currentUser,
+    directory,
     donorSubmissions,
     approveDonorSubmission,
     rejectDonorSubmission,
@@ -130,7 +131,11 @@ export const PendingDonorApprovalsView: React.FC = () => {
                     </div>
                   )}
                   <div className="text-xs text-[#757575] sm:col-span-2 pt-1">
-                    {t('submitted_by')}: <span className="font-mono">{item.submittedBy}</span>
+                    {t('submitted_by')}:{' '}
+                    <span className="font-medium text-[#181314]">
+                      {directory.find((m) => m.id === item.submittedBy)?.name ??
+                        (language === 'bn' ? 'কমিটি সদস্য' : 'Committee Member')}
+                    </span>
                   </div>
                 </div>
 

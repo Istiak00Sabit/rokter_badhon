@@ -44,6 +44,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2}'],
         navigateFallbackDenylist: [/^\/\.well-known\//],
         runtimeCaching: [
@@ -78,8 +79,7 @@ export default defineConfig({
         ],
       },
       devOptions: {
-        enabled: true,
-        type: 'module',
+        enabled: false,
       },
     }),
   ],
@@ -87,6 +87,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 3000,
     hmr: false,
+    ws: false,
   },
   preview: {
     host: '0.0.0.0',

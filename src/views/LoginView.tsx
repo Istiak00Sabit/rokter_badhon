@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AtSign, Eye, EyeOff, Lock, ClipboardCheck, HeartHandshake } from 'lucide-react';
+import { AtSign, ChevronDown, Eye, EyeOff, Lock, ClipboardCheck, HeartHandshake } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { BloodDropParticles } from '../components/BloodDropParticles';
@@ -22,16 +22,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenRegistration }) => {
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [showDemoAccess, setShowDemoAccess] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorKey(null);
     setGoogleError(null);
     setIsSubmitting(true);
-    const result = login(identifier, password);
+    const result = await login(identifier, password);
     setIsSubmitting(false);
-    if (!result.ok && result.errorKey) {
-      setErrorKey(result.errorKey);
+    if (!result.ok) {
+      if (result.error) {
+        setGoogleError(result.error);
+      } else if (result.errorKey) {
+        setErrorKey(result.errorKey);
+      }
     }
   };
 
@@ -62,7 +67,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenRegistration }) => {
           aria-hidden="true"
           className="hidden lg:block absolute inset-0 bg-gradient-to-t from-[#5C080F]/95 via-[#8F111B]/72 to-[#9E1420]/70 pointer-events-none"
         />
-        <BloodDropParticles />
+        <BloodDropParticles tall />
 
         {/* Top bar */}
         <div className="relative z-10 flex items-center justify-between pt-4 lg:pt-0">
@@ -269,25 +274,41 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenRegistration }) => {
             </div>
           </div>
 
-          {/* Role Preview Quick Sign-in for local evaluation */}
+          {/* Collapsible Role Preview Quick Sign-in for offline evaluation */}
           <div className="mt-6 pt-5 border-t border-[#181314]/8">
-            <p className="text-xs text-[#635B5C] mb-3 text-center">{t('quick_demo_access')}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {demoUsers.map((user) => (
-                <button
-                  key={user.id}
-                  type="button"
-                  onClick={() => loginAsUser(user.id)}
-                  className="text-left rounded-xl bg-white border border-[#181314]/8 hover:border-[#C81E2B]/35 hover:bg-[#FDE8EA]/25 px-3.5 py-2.5 transition-all active:scale-[0.98] cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
-                >
-                  <p className="text-xs font-bold text-[#C81E2B] truncate">
-                    {roleLabel(language, user.accessRole)}
-                  </p>
-                  <p className="text-xs text-[#181314] font-medium truncate mt-0.5">{user.name}</p>
-                  <p className="text-[11px] text-[#635B5C] font-mono tabular-nums">{user.phone}</p>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowDemoAccess((v) => !v)}
+              className="w-full flex items-center justify-center gap-1.5 text-xs font-medium text-[#635B5C] hover:text-[#181314] cursor-pointer py-1 transition-colors"
+              aria-expanded={showDemoAccess}
+            >
+              <span>
+                {language === 'bn'
+                  ? 'অফলাইন ডেমো প্রিভিউ (শুধু দেখার জন্য)'
+                  : 'Offline Demo Preview (local only)'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showDemoAccess ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {showDemoAccess && (
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {demoUsers.map((user) => (
+                  <button
+                    key={user.id}
+                    type="button"
+                    onClick={() => loginAsUser(user.id)}
+                    className="text-left rounded-xl bg-white border border-[#181314]/8 hover:border-[#C81E2B]/35 hover:bg-[#FDE8EA]/25 px-3.5 py-2.5 transition-all active:scale-[0.98] cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                  >
+                    <p className="text-xs font-bold text-[#C81E2B] truncate">
+                      {roleLabel(language, user.accessRole)}
+                    </p>
+                    <p className="text-xs text-[#181314] font-medium truncate mt-0.5">{user.name}</p>
+                    <p className="text-[11px] text-[#635B5C] font-mono tabular-nums">{user.phone}</p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <p className="mt-6 text-center text-xs text-[#635B5C]">

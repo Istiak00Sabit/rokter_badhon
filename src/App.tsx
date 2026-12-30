@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Toast } from './components/Toast';
+import { TouchRippleEffect } from './components/TouchRippleEffect';
 import { AppProvider, useApp } from './context/AppContext';
 import { AddDonorView } from './views/AddDonorView';
 import { AuditLogView } from './views/AuditLogView';
@@ -22,9 +23,10 @@ import { RanklistView } from './views/RanklistView';
 import { RegistrationReviewView } from './views/RegistrationReviewView';
 import { RegistrationView } from './views/RegistrationView';
 import { SplashView } from './views/SplashView';
+import { UserGuideView } from './views/UserGuideView';
 
 const AppContent: React.FC = () => {
-  const { currentUser, route, authReady } = useApp();
+  const { currentUser, firebaseUser, route, authReady } = useApp();
   const [showSplash, setShowSplash] = useState(true);
   const [showRegistration, setShowRegistration] = useState(false);
 
@@ -40,13 +42,15 @@ const AppContent: React.FC = () => {
   }
 
   if (!currentUser) {
+    const openReg = showRegistration || Boolean(firebaseUser);
     return (
       <>
-        {showRegistration ? (
+        {openReg ? (
           <RegistrationView onBack={() => setShowRegistration(false)} />
         ) : (
           <LoginView onOpenRegistration={() => setShowRegistration(true)} />
         )}
+        <TouchRippleEffect />
         <OfflineIndicator />
         <Toast />
       </>
@@ -97,12 +101,15 @@ const AppContent: React.FC = () => {
         return <PastCommitteesView />;
       case 'past_committee_detail':
         return <PastCommitteeDetailView termId={route.termId} />;
+      case 'user_guide':
+        return <UserGuideView initialTab={route.initialTab} />;
     }
   };
 
   return (
     <>
       <AppShell>{renderRoute()}</AppShell>
+      <TouchRippleEffect />
       <OfflineIndicator />
       <Toast />
     </>

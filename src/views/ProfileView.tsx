@@ -12,10 +12,16 @@ import {
   X,
   Database,
   RefreshCw,
+  AlertCircle,
+  BookOpen,
+  ShieldCheck,
+  Camera,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { ImageUrlModal } from '../components/ImageUrlModal';
+import { BLOOD_GROUPS } from '../lib/constants';
 import { formatShortDate } from '../lib/dateFormatter';
 import { roleLabel } from '../lib/translations';
 import { sanitizeImageUrl } from '../lib/urlSecurity';
@@ -27,6 +33,7 @@ export const ProfileView: React.FC = () => {
     language,
     setLanguage,
     updateOwnProfile,
+    updateOwnPhoto,
     logout,
     showToast,
     isFirebaseMode,
@@ -34,18 +41,21 @@ export const ProfileView: React.FC = () => {
     isSyncingFirestore,
     seedFirestore,
     refreshFromFirestore,
+    navigate,
   } = useApp();
   const [editOpen, setEditOpen] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [bloodGroup, setBloodGroup] = useState('');
   const [profession, setProfession] = useState('');
   const [address, setAddress] = useState('');
-  const [preferredLanguage, setPreferredLanguage] = useState('');
+  const [preferredLanguage, setPreferredLanguage] = useState('bn');
 
   if (!currentUser) return null;
 
@@ -57,25 +67,29 @@ export const ProfileView: React.FC = () => {
     setBloodGroup(currentUser.bloodGroup ?? '');
     setProfession(currentUser.profession ?? '');
     setAddress(currentUser.address ?? '');
-    setPreferredLanguage(currentUser.preferredLanguage ?? language);
+    setPreferredLanguage(currentUser.preferredLanguage === 'en' ? 'en' : 'bn');
+    setEditError(null);
     setEditOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    setEditError(null);
     const res = updateOwnProfile({
       name,
       email: email.trim() || null,
       bloodGroup: bloodGroup.trim() || null,
       profession: profession.trim() || null,
       address: address.trim() || null,
-      preferredLanguage: preferredLanguage.trim() || null,
+      preferredLanguage: preferredLanguage === 'en' ? 'en' : 'bn',
     });
     if (res.ok) {
       setEditOpen(false);
       showToast(t(res.messageKey), 'success');
     } else {
-      showToast(t(res.messageKey), 'error');
+      const msg = res.error ?? t(res.messageKey);
+      setEditError(msg);
+      showToast(msg, 'error');
     }
   };
 
@@ -85,18 +99,29 @@ export const ProfileView: React.FC = () => {
 
       {/* Signature Crimson Profile Hero */}
       <div className="crimson-hero-bg text-white rounded-b-[32px] px-5 pt-5 pb-8 text-center relative overflow-hidden shadow-[0_12px_28px_-14px_rgba(117,14,23,0.6)]">
-        <div className="w-[92px] h-[92px] rounded-[26px] bg-white/18 ring-2 ring-white/30 overflow-hidden flex items-center justify-center mx-auto mb-3.5 text-4xl font-extrabold shadow-[0_12px_24px_-8px_rgba(32,0,4,0.45)] animate-soft-scale">
-          {safeAvatar && !avatarFailed ? (
-            <img
-              src={safeAvatar}
-              alt={currentUser.name}
-              referrerPolicy="no-referrer"
-              onError={() => setAvatarFailed(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            currentUser.name.slice(0, 1)
-          )}
+        <div className="relative w-[96px] h-[96px] mx-auto mb-3.5">
+          <div className="w-[92px] h-[92px] rounded-[26px] bg-white/18 ring-2 ring-white/30 overflow-hidden flex items-center justify-center mx-auto text-4xl font-extrabold shadow-[0_12px_24px_-8px_rgba(32,0,4,0.45)] animate-soft-scale">
+            {safeAvatar && !avatarFailed ? (
+              <img
+                src={safeAvatar}
+                alt={currentUser.name}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              currentUser.name.slice(0, 1)
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setPhotoModalOpen(true)}
+            aria-label={language === 'bn' ? 'প্রোফাইল ছবি আপলোড করুন' : 'Upload profile photo'}
+            title={language === 'bn' ? 'প্রোফাইল ছবি আপলোড করুন' : 'Upload profile photo'}
+            className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full bg-white text-[#C81E2B] shadow-md flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+          >
+            <Camera className="w-4 h-4" />
+          </button>
         </div>
         <h2 className="text-[22px] sm:text-2xl font-extrabold tracking-tight">{currentUser.name}</h2>
         <p className="mt-1 text-sm text-white/85 font-medium">
@@ -104,6 +129,24 @@ export const ProfileView: React.FC = () => {
           {currentUser.bloodGroup ? ` · ${currentUser.bloodGroup}` : ''}
         </p>
       </div>
+      <ImageUrlModal
+        open={photoModalOpen}
+        title={language === 'bn' ? 'প্রোফাইল ছবি আপলোড করুন' : 'Upload Profile Photo'}
+        initialUrl={currentUser.photoUrl}
+        allowRemove
+        onClose={() => setPhotoModalOpen(false)}
+        onSave={async (url) => {
+          const res = await updateOwnPhoto(url);
+          if (res.ok) {
+            setAvatarFailed(false);
+            showToast(
+              language === 'bn' ? 'প্রোফাইল ছবি হালনাগাদ হয়েছে।' : 'Profile photo updated.',
+              'success',
+            );
+          }
+          return res;
+        }}
+      />
 
       <main className="w-full max-w-2xl mx-auto px-4 lg:px-8 py-6 space-y-5 animate-fade-up">
         <section>
@@ -213,6 +256,19 @@ export const ProfileView: React.FC = () => {
 
           <button
             type="button"
+            onClick={() => navigate({ name: 'user_guide', initialTab: 'testing' })}
+            className="w-full h-12 rounded-xl border border-[#C81E2B]/25 bg-[#FFF5F6] hover:bg-[#FDE8EA] text-[#8F111B] font-bold text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>
+              {language === 'bn'
+                ? 'টেস্টিং গাইড, প্রেজেন্টেশন ও ভিডিও স্ক্রিপ্ট'
+                : 'Testing Guide, Presentation & Video Script'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={openEdit}
             className="w-full h-[52px] rounded-xl crimson-hero-bg hover:brightness-105 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition-all active:scale-[0.985] shadow-[0_10px_24px_-10px_rgba(143,17,27,0.65)] cursor-pointer"
           >
@@ -272,20 +328,102 @@ export const ProfileView: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSave} className="space-y-3">
-              <ModalInput label={t('name')} value={name} onChange={setName} />
+              <div className="rounded-xl bg-[#F7F4F3] border border-[#181314]/8 px-3 py-2 flex items-start gap-2 text-xs text-[#635B5C]">
+                <ShieldCheck className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+                <span>
+                  {language === 'bn'
+                    ? 'শুধুমাত্র সঠিক ব্যক্তিগত তথ্য দিন। কোনো লিংক, কোড বা অপ্রয়োজনীয় লেখা গ্রহণযোগ্য নয়।'
+                    : 'Enter accurate personal details only. Links, code, or unwanted text are blocked.'}
+                </span>
+              </div>
+
+              {editError && (
+                <div className="rounded-xl bg-[#FDE8EA] border border-[#C81E2B]/25 px-3 py-2.5 flex items-start gap-2 text-xs font-medium text-[#8F111B]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              <ModalInput
+                label={`${t('name')} *`}
+                value={name}
+                onChange={(v) => {
+                  setName(v);
+                  setEditError(null);
+                }}
+                maxLength={80}
+                required
+              />
               <div className="rounded-xl bg-[#FAFAFA] border border-[#BDBDBD]/60 px-3.5 py-2.5">
-                <p className="text-xs text-[#757575]">{t('phone')}</p>
+                <p className="text-xs text-[#757575]">
+                  {t('phone')} ({language === 'bn' ? 'পরিবর্তনযোগ্য নয়' : 'Locked'})
+                </p>
                 <p className="text-sm font-mono tabular-nums text-[#212121]">{currentUser.phone}</p>
               </div>
-              <ModalInput label={t('email')} value={email} onChange={setEmail} />
-              <ModalInput label={t('blood_group')} value={bloodGroup} onChange={setBloodGroup} />
-              <ModalInput label={t('profession')} value={profession} onChange={setProfession} />
-              <ModalInput label={t('address')} value={address} onChange={setAddress} />
               <ModalInput
-                label={t('preferred_language')}
-                value={preferredLanguage}
-                onChange={setPreferredLanguage}
+                label={t('email')}
+                value={email}
+                onChange={(v) => {
+                  setEmail(v);
+                  setEditError(null);
+                }}
+                type="email"
+                maxLength={160}
+                placeholder="name@example.com"
               />
+              <div>
+                <label className="block text-xs font-medium text-[#757575] mb-1">
+                  {t('blood_group')}
+                </label>
+                <select
+                  value={bloodGroup}
+                  onChange={(e) => {
+                    setBloodGroup(e.target.value);
+                    setEditError(null);
+                  }}
+                  className="w-full rounded-xl border border-[#BDBDBD] bg-white px-3.5 py-2.5 text-sm text-[#212121] focus:outline-none focus:border-[#E53935] focus:ring-2 focus:ring-[#E53935]/20"
+                >
+                  <option value="">{language === 'bn' ? 'নির্বাচন করুন (ঐচ্ছিক)' : 'Select (optional)'}</option>
+                  {BLOOD_GROUPS.map((bg) => (
+                    <option key={bg} value={bg}>
+                      {bg}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <ModalInput
+                label={t('profession')}
+                value={profession}
+                onChange={(v) => {
+                  setProfession(v);
+                  setEditError(null);
+                }}
+                maxLength={80}
+                placeholder={language === 'bn' ? 'যেমন: ছাত্র / ব্যবসায়ী / চাকুরীজীবী' : 'e.g. Student / Teacher'}
+              />
+              <ModalInput
+                label={t('address')}
+                value={address}
+                onChange={(v) => {
+                  setAddress(v);
+                  setEditError(null);
+                }}
+                maxLength={200}
+                placeholder={language === 'bn' ? 'গ্রাম, ইউনিয়ন, ঘাটাইল' : 'Village, Union, Ghatail'}
+              />
+              <div>
+                <label className="block text-xs font-medium text-[#757575] mb-1">
+                  {t('preferred_language')}
+                </label>
+                <select
+                  value={preferredLanguage}
+                  onChange={(e) => setPreferredLanguage(e.target.value)}
+                  className="w-full rounded-xl border border-[#BDBDBD] bg-white px-3.5 py-2.5 text-sm text-[#212121] focus:outline-none focus:border-[#E53935] focus:ring-2 focus:ring-[#E53935]/20"
+                >
+                  <option value="bn">{t('bangla')}</option>
+                  <option value="en">{t('english')}</option>
+                </select>
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -296,7 +434,7 @@ export const ProfileView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#E53935] text-white text-sm font-bold hover:bg-[#B71C1C] cursor-pointer"
+                  className="px-5 py-2 rounded-xl crimson-hero-bg text-white text-sm font-bold hover:brightness-105 cursor-pointer"
                 >
                   {t('save')}
                 </button>
@@ -365,12 +503,19 @@ const ModalInput: React.FC<{
   label: string;
   value: string;
   onChange: (v: string) => void;
-}> = ({ label, value, onChange }) => (
+  type?: 'text' | 'email';
+  maxLength?: number;
+  placeholder?: string;
+  required?: boolean;
+}> = ({ label, value, onChange, type = 'text', maxLength, placeholder, required }) => (
   <div>
     <label className="block text-xs font-medium text-[#757575] mb-1">{label}</label>
     <input
-      type="text"
+      type={type}
       value={value}
+      maxLength={maxLength}
+      placeholder={placeholder}
+      required={required}
       onChange={(e) => onChange(e.target.value)}
       className="w-full rounded-xl border border-[#BDBDBD] px-3.5 py-2.5 text-sm text-[#212121] focus:outline-none focus:border-[#E53935] focus:ring-2 focus:ring-[#E53935]/20"
     />

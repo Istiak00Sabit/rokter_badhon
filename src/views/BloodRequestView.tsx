@@ -1,10 +1,11 @@
 import React from 'react';
-import { Plus, Phone, Copy, MapPin, Clock, HeartPulse } from 'lucide-react';
+import { Plus, Phone, Copy, MapPin, Clock, CheckCircle2, XCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
 import { canViewDonationHistory } from '../lib/constants';
 import { formatDateTime } from '../lib/dateFormatter';
 import type { BloodRequestModel } from '../types/models';
+import icon3dEmergency from '../assets/images/icon_3d_emergency_1798488551294.jpg';
 
 function safeTelHref(phone: string): string | undefined {
   const cleaned = phone.replace(/[^\d+]/g, '');
@@ -12,7 +13,7 @@ function safeTelHref(phone: string): string | undefined {
 }
 
 export const BloodRequestView: React.FC = () => {
-  const { bloodRequests, currentUser, t, navigate, showToast } = useApp();
+  const { bloodRequests, currentUser, updateBloodRequestStatus, language, t, navigate, showToast } = useApp();
   const canViewTerminal = canViewDonationHistory(currentUser?.accessRole);
 
   const active = bloodRequests
@@ -40,14 +41,39 @@ export const BloodRequestView: React.FC = () => {
         <section className="space-y-3.5 animate-fade-up">
           {active.length === 0 ? (
             <div className="surface-card rounded-[24px] py-16 px-6 text-center max-w-md mx-auto mt-6">
-              <div className="w-16 h-16 rounded-2xl bg-[#FDE8EA] text-[#C81E2B] flex items-center justify-center mx-auto mb-3.5">
-                <HeartPulse className="w-8 h-8" />
+              <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-white to-[#FFEDD5]/85 border border-white shadow-[0_12px_24px_-12px_rgba(194,65,12,0.28)] flex items-center justify-center mx-auto mb-4 p-2 animate-gentle-float">
+                <img
+                  src={icon3dEmergency}
+                  alt=""
+                  aria-hidden="true"
+                  className="w-full h-full object-contain mix-blend-multiply icon-3d-float"
+                />
               </div>
               <p className="text-base font-semibold text-[#181314]">{t('no_active_requests')}</p>
             </div>
           ) : (
             active.map((req) => (
-              <RequestCard key={req.id} request={req} onCopy={handleCopy} />
+              <RequestCard
+                key={req.id}
+                request={req}
+                onCopy={handleCopy}
+                canUpdateStatus={canViewTerminal}
+                onUpdateStatus={async (status) => {
+                  const res = await updateBloodRequestStatus(req.id, status);
+                  if (res.ok) {
+                    showToast(
+                      language === 'bn'
+                        ? status === 'fulfilled'
+                          ? 'অনুরোধটি সম্পন্ন হিসেবে চিহ্নিত হয়েছে।'
+                          : 'অনুরোধটি বাতিল করা হয়েছে।'
+                        : `Marked request as ${status}.`,
+                      'success',
+                    );
+                  } else {
+                    showToast(res.error ?? t('operation_failed'), 'error');
+                  }
+                }}
+              />
             ))
           )}
         </section>
@@ -79,9 +105,16 @@ export const BloodRequestView: React.FC = () => {
 interface RequestCardProps {
   request: BloodRequestModel;
   onCopy: (phone: string) => void;
+  canUpdateStatus?: boolean;
+  onUpdateStatus?: (status: 'fulfilled' | 'cancelled') => void;
 }
 
-const RequestCard: React.FC<RequestCardProps> = ({ request, onCopy }) => {
+const RequestCard: React.FC<RequestCardProps> = ({
+  request,
+  onCopy,
+  canUpdateStatus = false,
+  onUpdateStatus,
+}) => {
   const { t, language } = useApp();
   const isActive = request.status === 'active';
   const telHref = safeTelHref(request.contactPhone);
@@ -162,6 +195,27 @@ const RequestCard: React.FC<RequestCardProps> = ({ request, onCopy }) => {
             ) : null}
           </div>
         </div>
+
+        {isActive && canUpdateStatus && onUpdateStatus && (
+          <div className="mt-3 pt-2.5 border-t border-[#181314]/6 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onUpdateStatus('cancelled')}
+              className="h-8 px-3 rounded-lg border border-[#181314]/15 text-[#635B5C] hover:text-[#C81E2B] hover:border-[#C81E2B]/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <XCircle className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'বাতিল' : 'Cancel'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateStatus('fulfilled')}
+              className="h-8 px-3 rounded-lg bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'সম্পন্ন' : 'Mark Fulfilled'}</span>
+            </button>
+          </div>
+        )}
       </div>
     </article>
   );

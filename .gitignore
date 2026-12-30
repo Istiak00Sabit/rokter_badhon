@@ -39,6 +39,9 @@ node_modules/
 .firebase/
 
 # Local trusted-operator credentials (runtime only; never commit)
+.env
+.env.local
+.env.*.local
 **/service-account*.json
 **/*service-account-key*.json
 admin_script/serviceAccountKey.json

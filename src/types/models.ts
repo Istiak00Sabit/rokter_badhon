@@ -270,4 +270,5 @@ export type ScreenRoute =
   | { name: 'pending_donor_approvals' }
   | { name: 'audit_history' }
   | { name: 'past_committees' }
-  | { name: 'past_committee_detail'; termId: string };
+  | { name: 'past_committee_detail'; termId: string }
+  | { name: 'user_guide'; initialTab?: 'testing' | 'presentation' | 'video' };

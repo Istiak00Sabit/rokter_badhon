@@ -6,15 +6,19 @@ import {
   Calendar,
   Pencil,
   UserPlus,
-  Droplet,
   Copy,
+  Camera,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { PageHeader } from '../components/PageHeader';
+import { ImageUrlModal } from '../components/ImageUrlModal';
 import { BLOOD_GROUPS, canCreateDonor, canEditDonor } from '../lib/constants';
 import { formatCount, formatShortDate } from '../lib/dateFormatter';
 import { genderLabel } from '../lib/translations';
 import { tryNormalizePhone } from '../lib/authIdentity';
+import { sanitizeImageUrl } from '../lib/urlSecurity';
+import type { DonorModel } from '../types/models';
+import icon3dBloodDrop from '../assets/images/icon_3d_blood_drop_1798488550208.jpg';
 
 const PAGE_SIZE = 12;
 
@@ -24,11 +28,12 @@ function safeTelHref(phone: string): string | undefined {
 }
 
 export const DonorListView: React.FC = () => {
-  const { donors, currentUser, t, language, navigate, showToast } = useApp();
+  const { donors, currentUser, canManageAdmin, updateDonorPhoto, t, language, navigate, showToast } = useApp();
   const [searchInput, setSearchInput] = useState('');
   const [indexedQuery, setIndexedQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<string>('all');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [photoDonor, setPhotoDonor] = useState<DonorModel | null>(null);
 
   const role = currentUser?.accessRole;
   const allowCreate = canCreateDonor(role);
@@ -160,8 +165,13 @@ export const DonorListView: React.FC = () => {
       <main className="w-full max-w-5xl mx-auto px-4 lg:px-8 py-5 pb-28">
         {displayed.length === 0 ? (
           <div className="surface-card rounded-[24px] py-16 px-6 text-center max-w-md mx-auto mt-6">
-            <div className="w-16 h-16 rounded-2xl bg-[#FDE8EA] text-[#C81E2B] flex items-center justify-center mx-auto mb-3.5">
-              <Droplet className="w-8 h-8" />
+            <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-white to-[#FDE8EA]/80 border border-white shadow-[0_12px_24px_-12px_rgba(200,30,43,0.28)] flex items-center justify-center mx-auto mb-4 p-2 animate-gentle-float">
+              <img
+                src={icon3dBloodDrop}
+                alt=""
+                aria-hidden="true"
+                className="w-full h-full object-contain mix-blend-multiply icon-3d-float"
+              />
             </div>
             <p className="text-base font-semibold text-[#181314]">
               {searchInput || indexedQuery ? t('donor_no_matches_loaded') : t('no_donors')}
@@ -179,15 +189,32 @@ export const DonorListView: React.FC = () => {
               {displayed.map((donor) => {
                 const telHref = safeTelHref(donor.phone);
                 const locationText = [donor.village, donor.union].filter(Boolean).join(', ');
+                const safePhoto = sanitizeImageUrl(donor.photoUrl);
                 return (
                   <article
                     key={donor.id}
                     className="group surface-card-interactive rounded-[20px] p-4 border border-[#181314]/5 hover:border-[#C81E2B]/25 flex items-center gap-3.5"
                   >
-                    <div className="drop-hover-icon w-[54px] h-[54px] rounded-2xl crimson-hero-bg text-white flex items-center justify-center shrink-0 shadow-[0_8px_18px_-8px_rgba(143,17,27,0.65)] transition-transform duration-200 group-hover:scale-105">
-                      <span className="text-[15px] font-extrabold tracking-tight">
-                        {donor.bloodGroup}
-                      </span>
+                    <div className="relative shrink-0">
+                      {safePhoto ? (
+                        <>
+                          <img
+                            src={safePhoto}
+                            alt={donor.name}
+                            referrerPolicy="no-referrer"
+                            className="w-[54px] h-[54px] rounded-2xl object-cover shadow-[0_8px_18px_-8px_rgba(24,19,20,0.4)] transition-transform duration-200 group-hover:scale-105"
+                          />
+                          <span className="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-md crimson-hero-bg text-white text-[10px] font-extrabold leading-none shadow">
+                            {donor.bloodGroup}
+                          </span>
+                        </>
+                      ) : (
+                        <div className="drop-hover-icon w-[54px] h-[54px] rounded-2xl crimson-hero-bg text-white flex items-center justify-center shadow-[0_8px_18px_-8px_rgba(143,17,27,0.65)] transition-transform duration-200 group-hover:scale-105">
+                          <span className="text-[15px] font-extrabold tracking-tight">
+                            {donor.bloodGroup}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-1">
@@ -227,6 +254,17 @@ export const DonorListView: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {canManageAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setPhotoDonor(donor)}
+                          title={language === 'bn' ? 'রক্তদাতার ছবি' : 'Donor photo'}
+                          aria-label={language === 'bn' ? 'রক্তদাতার ছবি' : 'Donor photo'}
+                          className="w-10 h-10 rounded-xl text-[#635B5C] hover:text-[#C81E2B] hover:bg-[#FDE8EA] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Camera className="w-4 h-4" />
+                        </button>
+                      )}
                       {allowEdit && (
                         <button
                           type="button"
@@ -288,6 +326,22 @@ export const DonorListView: React.FC = () => {
           <span>{t('add_donor')}</span>
         </button>
       )}
+
+      <ImageUrlModal
+        open={Boolean(photoDonor)}
+        title={
+          language === 'bn'
+            ? `${photoDonor?.name ?? ''} — ছবি`
+            : `${photoDonor?.name ?? ''} — Photo`
+        }
+        initialUrl={photoDonor?.photoUrl ?? ''}
+        allowRemove={Boolean(photoDonor?.photoUrl)}
+        onClose={() => setPhotoDonor(null)}
+        onSave={async (url) => {
+          if (!photoDonor) return { ok: false, error: t('operation_failed') };
+          return updateDonorPhoto(photoDonor.id, url);
+        }}
+      />
     </div>
   );
 };

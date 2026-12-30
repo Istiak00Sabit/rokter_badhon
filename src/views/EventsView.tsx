@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CalendarDays,
   ChevronRight,
@@ -7,6 +7,9 @@ import {
   Image as ImageIcon,
   Camera,
   ImagePlus,
+  Plus,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { ImageUrlModal } from '../components/ImageUrlModal';
@@ -15,7 +18,17 @@ import { canReviewHiddenContent } from '../lib/constants';
 import { formatLongDate } from '../lib/dateFormatter';
 import { eventTypeLabel } from '../lib/translations';
 import { sanitizeImageUrl } from '../lib/urlSecurity';
-import type { EventModel } from '../types/models';
+import type { EventModel, EventType } from '../types/models';
+
+const EVENT_TYPES: EventType[] = [
+  'blood_donation_campaign',
+  'meeting',
+  'awareness_program',
+  'social_activity',
+  'celebration',
+  'emergency_activity',
+  'other',
+];
 
 const EventCard: React.FC<{
   event: EventModel;
@@ -77,8 +90,195 @@ const EventCard: React.FC<{
   );
 };
 
+interface EventEditorModalProps {
+  open: boolean;
+  editing?: EventModel | null;
+  onClose: () => void;
+}
+
+const EventEditorModal: React.FC<EventEditorModalProps> = ({ open, editing, onClose }) => {
+  const { saveEvent, showToast, language, t } = useApp();
+  const [title, setTitle] = useState('');
+  const [eventType, setEventType] = useState<EventType>('blood_donation_campaign');
+  const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [location, setLocation] = useState('');
+  const [description, setDescription] = useState('');
+  const [coverImageUrl, setCoverImageUrl] = useState('');
+  const [active, setActive] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setTitle(editing?.title ?? '');
+      setEventType(editing?.eventType ?? 'blood_donation_campaign');
+      setEventDate(
+        editing?.eventDate
+          ? new Date(editing.eventDate).toISOString().slice(0, 10)
+          : new Date().toISOString().slice(0, 10),
+      );
+      setLocation(editing?.location ?? '');
+      setDescription(editing?.description ?? '');
+      setCoverImageUrl(editing?.coverImageUrl ?? '');
+      setActive(editing ? editing.active : true);
+    }
+  }, [open, editing]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const res = await saveEvent({
+      id: editing?.id,
+      title,
+      eventType,
+      eventDate: new Date(`${eventDate}T10:00:00Z`).toISOString(),
+      location: location.trim() || null,
+      description: description.trim() || null,
+      coverImageUrl: coverImageUrl.trim() || null,
+      active,
+    });
+    setSaving(false);
+    if (res.ok) {
+      showToast(
+        language === 'bn'
+          ? editing
+            ? 'ইভেন্ট হালনাগাদ হয়েছে।'
+            : 'নতুন ইভেন্ট সংরক্ষিত হয়েছে।'
+          : editing
+            ? 'Event updated.'
+            : 'Event saved to Firestore.',
+        'success',
+      );
+      onClose();
+    } else {
+      showToast(res.error ?? t('operation_failed'), 'error');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true">
+      <form onSubmit={handleSubmit} className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-3.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-bold text-[#181314]">
+            {editing
+              ? language === 'bn'
+                ? 'ইভেন্ট সম্পাদনা'
+                : 'Edit Event'
+              : language === 'bn'
+                ? 'নতুন ইভেন্ট তৈরি করুন'
+                : 'Create Event'}
+          </h3>
+          <button type="button" onClick={onClose} className="p-1.5 text-[#635B5C] hover:text-[#181314] cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#181314] mb-1">
+            {language === 'bn' ? 'শিরোনাম' : 'Title'} *
+          </label>
+          <input
+            type="text"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm focus:border-[#C81E2B] focus:outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#181314] mb-1">
+              {language === 'bn' ? 'ধরন' : 'Type'}
+            </label>
+            <select
+              value={eventType}
+              onChange={(e) => setEventType(e.target.value as EventType)}
+              className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm bg-white focus:border-[#C81E2B] focus:outline-none"
+            >
+              {EVENT_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {eventTypeLabel(language, type)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#181314] mb-1">
+              {language === 'bn' ? 'তারিখ' : 'Date'} *
+            </label>
+            <input
+              type="date"
+              required
+              value={eventDate}
+              onChange={(e) => setEventDate(e.target.value)}
+              className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm focus:border-[#C81E2B] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#181314] mb-1">{t('location')}</label>
+          <input
+            type="text"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm focus:border-[#C81E2B] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#181314] mb-1">
+            {language === 'bn' ? 'কভার ছবির লিংক (https://)' : 'Cover Image URL (https://)'}
+          </label>
+          <input
+            type="url"
+            placeholder="https://..."
+            value={coverImageUrl}
+            onChange={(e) => setCoverImageUrl(e.target.value)}
+            className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm focus:border-[#C81E2B] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#181314] mb-1">
+            {language === 'bn' ? 'বিবরণ' : 'Description'}
+          </label>
+          <textarea
+            rows={4}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="w-full rounded-xl border border-[#181314]/15 px-3.5 py-2.5 text-sm focus:border-[#C81E2B] focus:outline-none"
+          />
+        </div>
+
+        <label className="flex items-center gap-2.5 text-sm font-medium text-[#181314] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={active}
+            onChange={(e) => setActive(e.target.checked)}
+            className="w-4 h-4 accent-[#C81E2B]"
+          />
+          <span>{language === 'bn' ? 'সবার জন্য দৃশ্যমান রাখুন' : 'Visible to all members'}</span>
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl text-sm font-semibold text-[#635B5C] hover:bg-[#F7F4F3] cursor-pointer">
+            {t('cancel')}
+          </button>
+          <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl crimson-hero-bg text-white text-sm font-bold disabled:opacity-60 cursor-pointer">
+            {saving ? t('loading') : t('save')}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 export const EventsView: React.FC = () => {
-  const { currentUser, events, navigate, t } = useApp();
+  const { currentUser, canManageAdmin, events, navigate, language, t } = useApp();
+  const [createOpen, setCreateOpen] = useState(false);
   const canReviewHidden = canReviewHiddenContent(currentUser?.accessRole);
 
   const activeEvents = [...events]
@@ -93,7 +293,22 @@ export const EventsView: React.FC = () => {
 
   return (
     <div className="min-h-full bg-[#F7F4F3]">
-      <PageHeader title={t('events')} showBack />
+      <PageHeader
+        title={t('events')}
+        showBack
+        right={
+          canManageAdmin ? (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="h-8 px-3 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'নতুন' : 'New'}</span>
+            </button>
+          ) : undefined
+        }
+      />
       <main className="max-w-4xl mx-auto p-4 md:p-6 space-y-6 animate-fade-up">
         {activeEvents.length === 0 ? (
           <div className="surface-card rounded-[24px] p-12 text-center">
@@ -130,6 +345,8 @@ export const EventsView: React.FC = () => {
           </section>
         )}
       </main>
+
+      <EventEditorModal open={createOpen} onClose={() => setCreateOpen(false)} />
     </div>
   );
 };
@@ -137,6 +354,7 @@ export const EventsView: React.FC = () => {
 export const EventDetailView: React.FC<{ eventId: string }> = ({ eventId }) => {
   const {
     currentUser,
+    canManageAdmin,
     events,
     eventMedia,
     language,
@@ -148,6 +366,7 @@ export const EventDetailView: React.FC<{ eventId: string }> = ({ eventId }) => {
   } = useApp();
   const [coverModalOpen, setCoverModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
 
   const canReviewHidden = canReviewHiddenContent(currentUser?.accessRole);
   const event = events.find((e) => e.id === eventId);
@@ -163,7 +382,22 @@ export const EventDetailView: React.FC<{ eventId: string }> = ({ eventId }) => {
 
   return (
     <div className="min-h-full bg-[#F7F4F3]">
-      <PageHeader title={t('event_details')} showBack />
+      <PageHeader
+        title={t('event_details')}
+        showBack
+        right={
+          canManageAdmin && event ? (
+            <button
+              type="button"
+              onClick={() => setEditOpen(true)}
+              className="h-8 px-3 rounded-full bg-white/20 hover:bg-white/30 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>{language === 'bn' ? 'সম্পাদনা' : 'Edit'}</span>
+            </button>
+          ) : undefined
+        }
+      />
       <main className="max-w-4xl mx-auto p-4 md:p-6 space-y-6 animate-fade-up">
         {!canView || !event ? (
           <div className="surface-card rounded-[24px] p-12 text-center">
@@ -325,6 +559,8 @@ export const EventDetailView: React.FC<{ eventId: string }> = ({ eventId }) => {
                 return res;
               }}
             />
+
+            <EventEditorModal open={editOpen} editing={event} onClose={() => setEditOpen(false)} />
           </>
         )}
       </main>

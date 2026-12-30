@@ -89,11 +89,33 @@ service cloud.firestore {
       return {'name': u.name, 'phone': u.phone, 'blood_group': u.blood_group,
         'profession': u.profession, 'photo_url': u.photo_url, 'active': u.active};
     }
+    function cleanProfileText(value, minLen, maxLen) {
+      return value is string
+        && value.size() >= minLen
+        && value.size() <= maxLen
+        && !value.matches('.*[<>{}`].*')
+        && !value.matches('.*(https?://|www\\.|javascript:|data:).*');
+    }
+    function validOptionalProfileText(value, maxLen) {
+      return value == null || cleanProfileText(value, 0, maxLen);
+    }
+    function validOptionalEmail(value) {
+      return value == null || (
+        value is string
+        && value.size() <= 160
+        && value.matches('^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]{2,}$')
+      );
+    }
     function ownProfileChange(id, before, after) {
       return hasActiveLink() && id == ownId() && validUser(before) && validUser(after)
         && after.diff(before).affectedKeys().hasOnly(['name','email','blood_group','profession',
-          'address','preferred_language','updated_at','updated_by'])
-        && after.diff(before).affectedKeys().hasAny(['name','email','blood_group','profession','address','preferred_language'])
+          'address','photo_url','preferred_language','updated_at','updated_by'])
+        && after.diff(before).affectedKeys().hasAny(['name','email','blood_group','profession','address','photo_url','preferred_language'])
+        && cleanProfileText(after.name, 2, 80)
+        && validOptionalEmail(after.email)
+        && validOptionalProfileText(after.profession, 80)
+        && validOptionalProfileText(after.address, 200)
+        && (after.preferred_language == null || after.preferred_language in ['bn', 'en'])
         && after.updated_at == request.time && after.updated_by == id
         && get(directoryPath(id)).data == projection(before)
         && getAfter(directoryPath(id)).data == projection(after);
@@ -122,11 +144,11 @@ service cloud.firestore {
 
     match /registration_requests/{uid} {
       allow get: if isValidId(uid) && (
-        unlinkedOwn(uid)
+        isBootstrappedAdmin()
+        || unlinkedOwn(uid)
         || (admitted() && editorial() && resource.data.status == 'pending')
-        || isBootstrappedAdmin()
       );
-      allow list: if admitted() && editorial() && resource.data.status == 'pending';
+      allow list: if isBootstrappedAdmin() || (admitted() && editorial() && resource.data.status == 'pending');
       allow create: if isValidId(uid) && unlinkedOwn(uid)
         && validRegistrationRequest(request.resource.data)
         && request.resource.data.auth_uid == request.auth.uid
@@ -154,10 +176,19 @@ service cloud.firestore {
         && request.resource.data.active is bool
         && request.resource.data.created_at == request.time
         && request.resource.data.created_by is string && request.resource.data.created_by.size() <= 128;
+      allow update: if isValidId(uid) && isBootstrappedAdmin()
+        && request.resource.data.keys().hasAll(['user_id','active','created_at','created_by'])
+        && request.resource.data.keys().hasOnly(['user_id','active','created_at','created_by'])
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.created_by == resource.data.created_by
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+        && request.resource.data.active is bool;
     }
 
     match /users/{id} {
       allow get: if isValidId(id) && ((hasActiveLink() && id == ownId()) || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
       allow create: if isValidId(id) && isBootstrappedAdmin() && validUser(request.resource.data);
       allow update: if isValidId(id) && validUser(request.resource.data) && (
         ownProfileChange(id, resource.data, request.resource.data)
@@ -169,20 +200,20 @@ service cloud.firestore {
     }
 
     match /user_directory/{id} {
-      allow get: if isValidId(id) && admitted() && (resource.data.active == true || isBootstrappedAdmin());
-      allow list: if admitted() && resource.data.active == true;
+      allow get: if isValidId(id) && (isBootstrappedAdmin() || (admitted() && resource.data.active == true));
+      allow list: if isBootstrappedAdmin() || (admitted() && resource.data.active == true);
       allow create: if isValidId(id) && isBootstrappedAdmin() && validDirectory(request.resource.data);
       allow update: if isValidId(id) && validDirectory(request.resource.data) && (
         (ownProfileChange(id, get(userPath(id)).data, getAfter(userPath(id)).data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group','profession'])
-          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group','profession']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group','profession','photo_url'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group','profession','photo_url']))
         || (isBootstrappedAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'name','phone','blood_group','profession','photo_url','active'
         ]))
       );
     }
 
-    function eventReadable(e) { return e.active == true || (e.active == false && editorial()); }
+    function eventReadable(e) { return editorial() || e.active == true; }
 
     function validDonor(d) {
       return d.keys().hasAll(['name','phone','blood_group','gender','photo_url','village','union','upazila',
@@ -307,7 +338,7 @@ service cloud.firestore {
 
     match /committee_terms/{id} {
       allow get: if isValidId(id) && admitted();
-      allow list: if admitted() && resource.data.active is bool;
+      allow list: if admitted();
       allow create: if isValidId(id) && isBootstrappedAdmin()
         && request.resource.data.keys().hasAll(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
         && request.resource.data.keys().hasOnly(['name','start_year','end_year','start_date','end_date','active','group_photo_url','created_at','created_by'])
@@ -332,7 +363,7 @@ service cloud.firestore {
 
     match /committee_assignments/{id} {
       allow get: if isValidId(id) && admitted();
-      allow list: if admitted() && resource.data.active is bool;
+      allow list: if admitted();
       allow create: if isValidId(id) && isBootstrappedAdmin()
         && request.resource.data.keys().hasAll(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
         && request.resource.data.keys().hasOnly(['user_id','term_id','position','active','assigned_at','assigned_by','ended_at'])
@@ -355,8 +386,8 @@ service cloud.firestore {
     match /committee_media/{id} {
       allow get: if isValidId(id) && admitted() && isValidId(resource.data.term_id)
         && exists(/databases/$(database)/documents/committee_terms/$(resource.data.term_id))
-        && (resource.data.active == true || (resource.data.active == false && editorial()));
-      allow list: if admitted() && (resource.data.active == true || (resource.data.active == false && editorial()));
+        && (editorial() || resource.data.active == true);
+      allow list: if admitted() && (editorial() || resource.data.active == true);
       allow create: if isValidId(id) && isBootstrappedAdmin()
         && request.resource.data.keys().hasAll(['term_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
         && request.resource.data.keys().hasOnly(['term_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
@@ -405,8 +436,8 @@ service cloud.firestore {
       allow get: if isValidId(id) && admitted() && isValidId(resource.data.event_id)
         && exists(/databases/$(database)/documents/events/$(resource.data.event_id))
         && eventReadable(get(/databases/$(database)/documents/events/$(resource.data.event_id)).data)
-        && (resource.data.active == true || (resource.data.active == false && editorial()));
-      allow list: if admitted() && (resource.data.active == true || (resource.data.active == false && editorial()));
+        && (editorial() || resource.data.active == true);
+      allow list: if admitted() && (editorial() || resource.data.active == true);
       allow create: if isValidId(id) && isBootstrappedAdmin()
         && request.resource.data.keys().hasAll(['event_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
         && request.resource.data.keys().hasOnly(['event_id','image_url','caption','sort_order','active','uploaded_at','uploaded_by','provider','provider_public_id'])
@@ -426,22 +457,30 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/donor_submissions/$(id)).data, id)
         || isBootstrappedAdmin()
       );
-      allow update: if isValidId(id) && admitted() && history()
-        && resource.data.active == true
-        && validDonor(resource.data) && validDonor(request.resource.data)
+      allow update: if isValidId(id) && admitted() && validDonor(resource.data) && validDonor(request.resource.data)
         && request.resource.data.phone == resource.data.phone
         && request.resource.data.created_at == resource.data.created_at
         && request.resource.data.created_by == resource.data.created_by
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group',
-          'gender','photo_url','village','union','upazila','district','profession','updated_at','updated_by'])
-        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group',
-          'gender','photo_url','village','union','upazila','district','profession'])
-        && request.resource.data.updated_at == request.time && request.resource.data.updated_by == ownId();
+        && (
+          (history()
+            && resource.data.active == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group',
+              'gender','photo_url','village','union','upazila','district','profession','updated_at','updated_by'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name','blood_group',
+              'gender','photo_url','village','union','upazila','district','profession'])
+            && request.resource.data.updated_at == request.time && request.resource.data.updated_by == ownId())
+          ||
+          (isBootstrappedAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','blood_group',
+              'gender','photo_url','village','union','upazila','district','profession',
+              'last_donated_at','total_donations','active','updated_at','updated_by'])
+            && request.resource.data.updated_at == request.time)
+        );
     }
 
     match /donor_submissions/{id} {
-      allow get: if isValidId(id) && admitted() && (resource.data.submitted_by == ownId() || editorial());
-      allow list: if admitted() && (resource.data.submitted_by == ownId() || editorial());
+      allow get: if isValidId(id) && admitted() && (editorial() || resource.data.submitted_by == ownId());
+      allow list: if admitted() && (editorial() || resource.data.submitted_by == ownId());
       allow create: if isValidId(id) && admitted() && validDonorSubmission(request.resource.data)
         && request.resource.data.status == 'pending' && request.resource.data.submitted_by == ownId()
         && validBdPhone(request.resource.data.donor_payload.phone)
@@ -496,10 +535,8 @@ service cloud.firestore {
     }
 
     match /notices/{id} {
-      allow get: if isValidId(id) && admitted() && (resource.data.status == 'published'
-        || (resource.data.status in ['draft','archived'] && editorial()));
-      allow list: if admitted() && (resource.data.status == 'published'
-        || (resource.data.status in ['draft','archived'] && editorial()));
+      allow get: if isValidId(id) && admitted() && (editorial() || resource.data.status == 'published');
+      allow list: if admitted() && (editorial() || resource.data.status == 'published');
       allow create: if isValidId(id) && isBootstrappedAdmin()
         && request.resource.data.keys().hasAll(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
         && request.resource.data.keys().hasOnly(['title','body','important','status','created_by','created_at','updated_by','updated_at'])
@@ -545,10 +582,8 @@ service cloud.firestore {
     }
 
     match /blood_requests/{id} {
-      allow get: if isValidId(id) && admitted() && (resource.data.status == 'active'
-        || (resource.data.status in ['fulfilled','cancelled'] && history()));
-      allow list: if admitted() && (resource.data.status == 'active'
-        || (resource.data.status in ['fulfilled','cancelled'] && history()));
+      allow get: if isValidId(id) && admitted() && (history() || resource.data.status == 'active');
+      allow list: if admitted() && (history() || resource.data.status == 'active');
       allow create: if isValidId(id) && admitted() && validBloodRequest(request.resource.data)
         && (
           (request.resource.data.status == 'active'
@@ -558,6 +593,13 @@ service cloud.firestore {
             && request.resource.data.fulfilled_at == null)
           || isBootstrappedAdmin()
         );
+      allow update: if isValidId(id) && admitted() && history()
+        && validBloodRequest(request.resource.data)
+        && resource.data.status == 'active'
+        && request.resource.data.status in ['fulfilled','cancelled']
+        && request.resource.data.created_by == resource.data.created_by
+        && request.resource.data.created_at == resource.data.created_at
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','fulfilled_by','fulfilled_at']);
     }
 
     match /audit_logs/{id} {

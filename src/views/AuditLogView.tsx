@@ -6,8 +6,17 @@ import { canViewAuditLogs } from '../lib/constants';
 import { formatDateTime } from '../lib/dateFormatter';
 
 export const AuditLogView: React.FC = () => {
-  const { currentUser, auditLogs, language, t } = useApp();
+  const { currentUser, auditLogs, directory, users, language, t } = useApp();
   const allowed = canViewAuditLogs(currentUser?.accessRole);
+
+  const resolveActorName = (actorId: string) => {
+    const fromUsers = users.find((u) => u.id === actorId)?.name;
+    if (fromUsers) return fromUsers;
+    const fromDir = directory.find((m) => m.id === actorId)?.name;
+    if (fromDir) return fromDir;
+    if (actorId === 'admin-001') return language === 'bn' ? 'অ্যাডমিন' : 'Admin';
+    return language === 'bn' ? 'সিস্টেম ব্যবহারকারী' : 'System User';
+  };
 
   const sorted = [...auditLogs].sort(
     (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
@@ -47,7 +56,7 @@ export const AuditLogView: React.FC = () => {
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#757575]">
                 <span className="inline-flex items-center gap-1.5">
                   <User className="h-3.5 w-3.5" />
-                  {t('actor')}: <span className="font-mono">{log.actorUserId}</span>
+                  {t('actor')}: <span className="font-medium text-[#212121]">{resolveActorName(log.actorUserId)}</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5" />

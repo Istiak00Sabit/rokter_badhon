@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -7,6 +7,17 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === 'admin-user-creator');
+  const secondaryApp = existing ?? initializeApp(firebaseConfig, 'admin-user-creator');
+  return getAuth(secondaryApp);
+}
+
+/** Matches original Flutter AuthIdentity synthetic email convention. */
+export function phoneToAuthEmail(phone: string): string {
+  return `p${phone.trim()}@auth.rokterbadhon.internal`;
+}
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'khishtiak@gmail.com';
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
